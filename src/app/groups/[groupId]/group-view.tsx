@@ -23,6 +23,7 @@ import {
   cx,
 } from "@/components/ui";
 import { ExpenseForm } from "@/components/expense-form";
+import { NavArrow } from "@/components/nav-arrow";
 import {
   AlertIcon,
   ArrowRightIcon,
@@ -229,7 +230,7 @@ export function GroupView({
             href="/"
             className="eyebrow inline-flex items-center gap-1.5 rounded-md text-[var(--on-masthead-muted)] transition-colors duration-150 hover:text-[var(--on-masthead)]"
           >
-            <ArrowRightIcon className="h-3.5 w-3.5 rotate-180" />
+            <NavArrow className="h-3.5 w-3.5" back />
             All groups
           </Link>
 
