@@ -1,0 +1,366 @@
+// The reads behind the dashboard and the group page, in one place.
+//
+// Each per-resource API route, the combined /overview route, and the
+// server-rendered pages all call these, so what a page is first rendered with
+// and what it is refreshed with can never disagree.
+//
+// Everything is returned as plain JSON (dates as ISO strings) — the exact
+// shape the browser has always received over the API — so a server-rendered
+// first paint hands the client component the same data a refresh would.
+
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  expenseGuestShares,
+  expenses,
+  expenseShares,
+  groupGuests,
+  groupMembers,
+  groups,
+  settlements,
+  users,
+} from "@/db/schema";
+import { computeNetBalances, simplifyDebts } from "@/lib/balances";
+import { ApiError } from "./errors";
+import { isScanConfigured } from "./receipt-scan";
+
+/** What a value looks like after a trip through JSON: dates become strings. */
+export type Jsonified<T> = T extends Date
+  ? string
+  : T extends (infer U)[]
+    ? Jsonified<U>[]
+    : T extends object
+      ? { [K in keyof T]: Jsonified<T[K]> }
+      : T;
+
+/** Dates to ISO strings, exactly as Response.json would send them. */
+function asJson<T>(value: T): Jsonified<T> {
+  return JSON.parse(JSON.stringify(value));
+}
+
+export async function loadMe(userId: string) {
+  const [user] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      name: users.name,
+      stripeOnboardingStatus: users.stripeOnboardingStatus,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!user) {
+    // Valid token for a user that no longer exists.
+    throw new ApiError(401, "Not signed in");
+  }
+  return user;
+}
+
+export async function loadGroupsForUser(userId: string) {
+  const myGroupIds = db
+    .select({ groupId: groupMembers.groupId })
+    .from(groupMembers)
+    .where(eq(groupMembers.userId, userId));
+
+  const rows = await db
+    .select({
+      id: groups.id,
+      name: groups.name,
+      createdAt: groups.createdAt,
+      memberCount: sql<number>`count(*)::int`,
+    })
+    .from(groups)
+    .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
+    .where(inArray(groups.id, myGroupIds))
+    .groupBy(groups.id)
+    .orderBy(groups.createdAt);
+
+  if (rows.length === 0) return [];
+
+  // The caller's net position in each group. Fetched in two queries for all
+  // groups at once rather than per group, then run through the same pure
+  // balance function the group page uses, so a total can never disagree with
+  // the detail it summarises.
+  const groupIds = rows.map((g) => g.id);
+
+  const [shareRows, settlementRows] = await Promise.all([
+    db
+      .select({
+        groupId: expenses.groupId,
+        paidBy: expenses.paidBy,
+        userId: expenseShares.userId,
+        owedCents: expenseShares.owedCents,
+      })
+      .from(expenseShares)
+      .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
+      .where(inArray(expenses.groupId, groupIds)),
+    db
+      .select({
+        groupId: settlements.groupId,
+        fromUser: settlements.fromUser,
+        toUser: settlements.toUser,
+        amountCents: settlements.amountCents,
+      })
+      .from(settlements)
+      .where(
+        and(
+          inArray(settlements.groupId, groupIds),
+          ne(settlements.status, "failed")
+        )
+      ),
+  ]);
+
+  const netByGroup = new Map<string, number>();
+  for (const groupId of groupIds) {
+    const net = computeNetBalances(
+      shareRows
+        .filter((r) => r.groupId === groupId)
+        .map((r) => ({
+          paidBy: r.paidBy,
+          shares: [{ userId: r.userId, owedCents: r.owedCents }],
+        })),
+      settlementRows.filter((s) => s.groupId === groupId)
+    );
+    netByGroup.set(groupId, net.get(userId) ?? 0);
+  }
+
+  return asJson(
+    rows.map((g) => ({ ...g, netCents: netByGroup.get(g.id) ?? 0 }))
+  );
+}
+
+export async function loadGroupDetail(groupId: string) {
+  const [[group], members] = await Promise.all([
+    db.select().from(groups).where(eq(groups.id, groupId)).limit(1),
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        stripeOnboardingStatus: users.stripeOnboardingStatus,
+        joinedAt: groupMembers.joinedAt,
+      })
+      .from(groupMembers)
+      .innerJoin(users, eq(users.id, groupMembers.userId))
+      .where(eq(groupMembers.groupId, groupId))
+      .orderBy(groupMembers.joinedAt),
+  ]);
+  if (!group) {
+    throw new ApiError(404, "Group not found");
+  }
+  return asJson({ group, members });
+}
+
+export async function loadGuests(groupId: string) {
+  const guests = await db
+    .select({
+      id: groupGuests.id,
+      name: groupGuests.name,
+      sponsorUserId: groupGuests.sponsorUserId,
+      sponsorName: users.name,
+      createdAt: groupGuests.createdAt,
+    })
+    .from(groupGuests)
+    .innerJoin(users, eq(users.id, groupGuests.sponsorUserId))
+    .where(
+      and(
+        eq(groupGuests.groupId, groupId),
+        sql`${groupGuests.archivedAt} is null`
+      )
+    )
+    .orderBy(asc(groupGuests.createdAt));
+  return asJson(guests);
+}
+
+export async function loadExpenses(groupId: string) {
+  // Shares and guests are selected by the group they belong to rather than by
+  // a list of expense ids, so all three queries can run at once instead of
+  // waiting on the first.
+  const [expenseRows, shareRows, guestRows] = await Promise.all([
+    db
+      .select()
+      .from(expenses)
+      .where(eq(expenses.groupId, groupId))
+      .orderBy(desc(expenses.createdAt)),
+    db
+      .select({
+        expenseId: expenseShares.expenseId,
+        userId: expenseShares.userId,
+        owedCents: expenseShares.owedCents,
+        shareCount: expenseShares.shareCount,
+        coveredBy: expenseShares.coveredBy,
+      })
+      .from(expenseShares)
+      .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
+      .where(eq(expenses.groupId, groupId))
+      // Who owes what is listed in the order the split was written, which is
+      // the order the form lists people in. Without this, the order depends
+      // on the query plan and can shuffle between page loads.
+      .orderBy(sql`${expenseShares}.ctid`),
+    // Guest names are joined in rather than stored on the share, so renaming
+    // a guest fixes every expense they appear in at once.
+    db
+      .select({
+        expenseId: expenseGuestShares.expenseId,
+        guestId: expenseGuestShares.guestId,
+        sponsorUserId: expenseGuestShares.sponsorUserId,
+        name: groupGuests.name,
+      })
+      .from(expenseGuestShares)
+      .innerJoin(groupGuests, eq(groupGuests.id, expenseGuestShares.guestId))
+      .innerJoin(expenses, eq(expenses.id, expenseGuestShares.expenseId))
+      .where(eq(expenses.groupId, groupId))
+      .orderBy(sql`${expenseGuestShares}.ctid`),
+  ]);
+
+  const sharesByExpense = new Map<
+    string,
+    {
+      userId: string;
+      owedCents: number;
+      shareCount: number;
+      coveredBy: string | null;
+    }[]
+  >();
+  for (const share of shareRows) {
+    const list = sharesByExpense.get(share.expenseId) ?? [];
+    list.push({
+      userId: share.userId,
+      owedCents: share.owedCents,
+      shareCount: share.shareCount,
+      coveredBy: share.coveredBy,
+    });
+    sharesByExpense.set(share.expenseId, list);
+  }
+
+  const guestsByExpense = new Map<
+    string,
+    { guestId: string; name: string; sponsorUserId: string }[]
+  >();
+  for (const guest of guestRows) {
+    const list = guestsByExpense.get(guest.expenseId) ?? [];
+    list.push({
+      guestId: guest.guestId,
+      name: guest.name,
+      sponsorUserId: guest.sponsorUserId,
+    });
+    guestsByExpense.set(guest.expenseId, list);
+  }
+
+  return asJson(
+    expenseRows.map((e) => ({
+      ...e,
+      shares: sharesByExpense.get(e.id) ?? [],
+      guests: guestsByExpense.get(e.id) ?? [],
+    }))
+  );
+}
+
+export async function loadBalances(groupId: string) {
+  const [shareRows, settlementRows, members] = await Promise.all([
+    db
+      .select({
+        paidBy: expenses.paidBy,
+        userId: expenseShares.userId,
+        owedCents: expenseShares.owedCents,
+      })
+      .from(expenseShares)
+      .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
+      .where(eq(expenses.groupId, groupId)),
+    // Pending and processing settlements count too: money already on its way
+    // must not be requested twice. Only failed ones put the debt back.
+    db
+      .select({
+        fromUser: settlements.fromUser,
+        toUser: settlements.toUser,
+        amountCents: settlements.amountCents,
+      })
+      .from(settlements)
+      .where(
+        and(eq(settlements.groupId, groupId), ne(settlements.status, "failed"))
+      ),
+    db
+      .select({ id: users.id, name: users.name })
+      .from(groupMembers)
+      .innerJoin(users, eq(users.id, groupMembers.userId))
+      .where(eq(groupMembers.groupId, groupId))
+      .orderBy(groupMembers.joinedAt),
+  ]);
+
+  // computeNetBalances only needs (payer, sharer, cents) triples, so each
+  // share row can stand alone as a one-share expense.
+  const net = computeNetBalances(
+    shareRows.map((row) => ({
+      paidBy: row.paidBy,
+      shares: [{ userId: row.userId, owedCents: row.owedCents }],
+    })),
+    settlementRows
+  );
+
+  return {
+    balances: members.map((m) => ({
+      userId: m.id,
+      name: m.name,
+      netCents: net.get(m.id) ?? 0,
+    })),
+    suggestedTransfers: simplifyDebts(net),
+  };
+}
+
+export async function loadSettlements(groupId: string) {
+  const rows = await db
+    .select({
+      id: settlements.id,
+      fromUser: settlements.fromUser,
+      toUser: settlements.toUser,
+      amountCents: settlements.amountCents,
+      method: settlements.method,
+      status: settlements.status,
+      createdAt: settlements.createdAt,
+    })
+    .from(settlements)
+    .where(eq(settlements.groupId, groupId))
+    .orderBy(desc(settlements.createdAt));
+  return asJson(rows);
+}
+
+/**
+ * Everything the group page shows, in one round trip. The caller must already
+ * have checked membership. The reads run concurrently, and each sees the
+ * database as of its own start, which is the same consistency the page had
+ * when it made seven separate requests, just over milliseconds instead of a
+ * network's worth of time.
+ */
+export async function loadGroupOverview(userId: string, groupId: string) {
+  const [me, detail, guests, expenseList, balances, settlementList] =
+    await Promise.all([
+      loadMe(userId),
+      loadGroupDetail(groupId),
+      loadGuests(groupId),
+      loadExpenses(groupId),
+      loadBalances(groupId),
+      loadSettlements(groupId),
+    ]);
+  return {
+    user: me,
+    group: detail.group,
+    members: detail.members,
+    guests,
+    scanEnabled: isScanConfigured(),
+    expenses: expenseList,
+    balances,
+    settlements: settlementList,
+  };
+}
+
+export type GroupOverview = Awaited<ReturnType<typeof loadGroupOverview>>;
+
+export async function loadDashboard(userId: string) {
+  const [user, groupList] = await Promise.all([
+    loadMe(userId),
+    loadGroupsForUser(userId),
+  ]);
+  return { user, groups: groupList };
+}
+
+export type Dashboard = Awaited<ReturnType<typeof loadDashboard>>;

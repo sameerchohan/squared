@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { expenses, expenseShares, settlements, users } from "@/db/schema";
@@ -7,6 +7,7 @@ import { validateSettlement } from "@/lib/settlement-rules";
 import { requireUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
+import { loadSettlements } from "@/server/group-data";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/server/config";
 import { getStripe } from "@/server/stripe";
@@ -217,20 +218,6 @@ export const GET = apiHandler(
     const { groupId } = await ctx.params;
     await requireGroupMember(userId, groupId);
 
-    const rows = await db
-      .select({
-        id: settlements.id,
-        fromUser: settlements.fromUser,
-        toUser: settlements.toUser,
-        amountCents: settlements.amountCents,
-        method: settlements.method,
-        status: settlements.status,
-        createdAt: settlements.createdAt,
-      })
-      .from(settlements)
-      .where(eq(settlements.groupId, groupId))
-      .orderBy(desc(settlements.createdAt));
-
-    return Response.json({ settlements: rows });
+    return Response.json({ settlements: await loadSettlements(groupId) });
   }
 );

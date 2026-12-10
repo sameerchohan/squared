@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { groupMembers, groups, users } from "@/db/schema";
+import { groups } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
+import { loadGroupDetail } from "@/server/group-data";
 
 export const GET = apiHandler(
   async (_req, ctx: RouteContext<"/api/groups/[groupId]">) => {
@@ -12,29 +13,7 @@ export const GET = apiHandler(
     const { groupId } = await ctx.params;
     await requireGroupMember(userId, groupId);
 
-    const [group] = await db
-      .select()
-      .from(groups)
-      .where(eq(groups.id, groupId))
-      .limit(1);
-    if (!group) {
-      throw new ApiError(404, "Group not found");
-    }
-
-    const members = await db
-      .select({
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        stripeOnboardingStatus: users.stripeOnboardingStatus,
-        joinedAt: groupMembers.joinedAt,
-      })
-      .from(groupMembers)
-      .innerJoin(users, eq(users.id, groupMembers.userId))
-      .where(eq(groupMembers.groupId, groupId))
-      .orderBy(groupMembers.joinedAt);
-
-    return Response.json({ group, members });
+    return Response.json(await loadGroupDetail(groupId));
   }
 );
 

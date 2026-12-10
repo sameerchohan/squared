@@ -1,10 +1,10 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { groupGuests, users } from "@/db/schema";
+import { groupGuests } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
 import { apiHandler } from "@/server/errors";
+import { loadGuests } from "@/server/group-data";
 import { assertNameIsFree, assertSponsorIsMember } from "@/server/guests";
 
 const createGuestSchema = z.object({
@@ -18,22 +18,7 @@ export const GET = apiHandler(
     const { groupId } = await ctx.params;
     await requireGroupMember(userId, groupId);
 
-    const guests = await db
-      .select({
-        id: groupGuests.id,
-        name: groupGuests.name,
-        sponsorUserId: groupGuests.sponsorUserId,
-        sponsorName: users.name,
-        createdAt: groupGuests.createdAt,
-      })
-      .from(groupGuests)
-      .innerJoin(users, eq(users.id, groupGuests.sponsorUserId))
-      .where(
-        and(eq(groupGuests.groupId, groupId), isNull(groupGuests.archivedAt))
-      )
-      .orderBy(asc(groupGuests.createdAt));
-
-    return Response.json({ guests });
+    return Response.json({ guests: await loadGuests(groupId) });
   }
 );
 
