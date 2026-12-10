@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
-import { ApiError } from "@/server/errors";
+import { ApiError, isMalformedValue } from "@/server/errors";
 import { loadGroupOverview, type GroupOverview } from "@/server/group-data";
 import { GroupView } from "./group-view";
 
@@ -31,7 +31,7 @@ export default async function GroupPage({
     // by the page's own "isn't available" state rather than a crash page.
     if (error instanceof ApiError && error.status === 404) {
       initialError = error.message;
-    } else if (isInvalidUuid(error)) {
+    } else if (isMalformedValue(error)) {
       initialError = "Group not found";
     } else {
       throw error;
@@ -40,13 +40,5 @@ export default async function GroupPage({
 
   return (
     <GroupView groupId={groupId} initial={initial} initialError={initialError} />
-  );
-}
-
-/** A malformed id in the URL reaches Postgres as an invalid uuid. */
-function isInvalidUuid(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: string } })?.cause;
-  return (
-    (error as { code?: string })?.code === "22P02" || cause?.code === "22P02"
   );
 }

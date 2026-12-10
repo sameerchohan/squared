@@ -63,6 +63,11 @@ export const DELETE = apiHandler(
     });
 
     if (!check.ok) {
+      // Permission is answered first: someone who may not remove members at
+      // all should be told that, not told to settle a balance first.
+      if (check.reason.startsWith("Only the group's creator")) {
+        throw new ApiError(403, check.reason);
+      }
       // The shared rule decides; this only makes the message specific.
       if (balance !== 0) {
         const [person] = await db
@@ -83,10 +88,7 @@ export const DELETE = apiHandler(
           `${who} ${verb} ${formatCents(Math.abs(balance))} in this group. Settle up first.`
         );
       }
-      throw new ApiError(
-        check.reason.startsWith("Only the group's creator") ? 403 : 409,
-        check.reason
-      );
+      throw new ApiError(409, check.reason);
     }
 
     await db

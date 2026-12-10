@@ -312,3 +312,148 @@ Worse, it would have **failed while doing it**. `aws_ecr_repository` has no `for
 **Fix.** `Dialog` renders through a React portal into `document.body`, so no ancestor's styling can re-parent it. The overlay now matches the viewport exactly wherever the page is scrolled. `.animate-in` uses `backwards` fill, so the wrapper keeps no transform after it finishes. `dialog.test.tsx` renders the dialog inside a transformed wrapper and asserts that it ends up at the document root.
 
 **Lesson.** `position: fixed` is relative to the viewport only when no ancestor has a transform, filter, or `will-change` on those properties. A modal that depends on where it sits in the tree breaks the first time someone adds an entrance animation above it, and no amount of fixing its own sizing will help. Portal it.
+
+---
+
+Entries 23 to 33 come from one audit of production on 10 December 2026: promoting the `squared-trip` development deployment to production, merging its data in, and then working through every feature against the live site. The audit used the production database directly, real Chrome throttled to a phone on 4G (150ms RTT, 6.4Mbps, 4x CPU slowdown), and throwaway accounts that were deleted afterwards.
+
+---
+
+## 23. Three features went live without their migrations
+
+**Symptom.** On the live site, opening a group showed no expenses. `/api/groups/:id/expenses`, `/settlements` and `/guests` all returned 500.
+
+**Diagnosis.** The Vercel logs named the failing queries: `expenses.itemization`, `settlements.method` and the `group_guests` table did not exist. Cash settlements, guests and itemised bills had been merged and deployed on 15 September, but migrations 0003–0005 never ran. The production database's `drizzle.__drizzle_migrations` stopped at 0002. Vercel builds ran `next build` and nothing else; migrations were a manual `npm run db:migrate` that nobody had run against production. So for almost three months the deployed code queried columns the database did not have.
+
+**Fix.** First confirmed it was the right database (read-only queries found the demo users and three applied migrations), then applied 0003–0005. All three are additive: new tables, plus new columns that are either nullable or have defaults. Every endpoint returned 200 straight afterwards. To keep it from recurring, `vercel.json` now runs `scripts/migrate-on-deploy.mjs` before the build. It migrates only when `VERCEL_ENV=production`, because preview deployments share the production `DATABASE_URL` and an unmerged branch must not be able to change the production schema. If a migration fails, the build fails and the previous deployment stays live.
+
+**Lesson.** Deploying code and changing the schema were two steps, and only one of them was automated. Anything that has to happen on every deploy belongs in the deploy itself.
+
+---
+
+## 24. Receipt scanning and password-reset email were switched off in production
+
+**Symptom.** Comparing the two Vercel projects' environment variables (names only): production had no `OPENAI_API_KEY`, and neither project had `RESEND_API_KEY` or `EMAIL_FROM`.
+
+**Diagnosis.** Both features turn themselves off when unconfigured, by design: the scan button is hidden, and a reset link is written to the server log instead of being emailed. That is the right behaviour in development. In production it meant scanning was invisible and nobody who forgot their password could get back in, with nothing in the UI to say so.
+
+**Fix.** Added all three variables to production only, as sensitive values. Checked by sending from `noreply@sameerchohan.com` to Resend's test inbox (accepted; a subdomain was rejected as unverified), and by scanning a generated receipt through the live API. All four line items, tax, tip and total came back exact, in 5.7s.
+
+**Lesson.** A feature that degrades quietly also stays broken quietly. Promoting an environment means comparing its configuration as well as its code.
+
+---
+
+## 25. `npm ci` could not install the branch being promoted
+
+**Symptom.** `npm ci` failed on the development branch: `package.json and package-lock.json ... are not in sync`, with several missing `@emnapi/*` and `esbuild` entries.
+
+**Diagnosis.** The branch added `@testing-library/*` and `jsdom` without a lockfile regenerated to match. The development deployment had worked anyway, because Vercel's install step is more forgiving than `npm ci`. CI would have failed the first time this branch opened a pull request. The new packages also require Node 22 or later, while CI and the Dockerfile pinned Node 20 and Vercel was already building on 24.
+
+**Fix.** Regenerated the lockfile on Node 24 and moved CI and all three Dockerfile stages to Node 24, so the three environments build on the same runtime.
+
+**Lesson.** "It deployed" and "it installs reproducibly" are different claims. CI's `npm ci` is the one that matters.
+
+---
+
+## 26. Development and production were different databases, with different people in them
+
+**Symptom.** After promotion, a user's password that worked on the development site failed on production.
+
+**Diagnosis.** The two Vercel projects used separate Neon databases. Development held the real usage: 11 users, 4 groups, 68 expenses, 320 shares, 2 guests and 13 settlements (all cash). Production held the demo accounts plus three real ones. Two email addresses existed in both, with different user ids and password hashes. On production, those two were empty shells: one owned an empty copy of a group that held 32 expenses in development, and the other had nothing at all.
+
+**Fix.** Merged development into production in one transaction rather than replacing it, which would have deleted the demo accounts the README links to. The script first wrote a JSON backup of every production table. It then deleted only the two empty duplicates and the empty group, refusing to continue if any of them owned data. Next it copied every development row with its original id and password hash, in foreign-key order. Finally, before committing, it compared an md5 of each table's development rows with the same rows in production.
+
+The first dry run failed that comparison, correctly: `pg` parses `timestamptz` into a JavaScript `Date`, which keeps milliseconds while Postgres stores microseconds, so every timestamp would have been silently rounded. Timestamps now travel as text, and the dry run matched byte for byte. After committing, both databases were served by the same build, side by side, and every read endpoint compared for every migrated user: **112 of 112 responses identical**.
+
+**Lesson.** A data migration needs a verification step that can fail. Here the check found a precision loss that no one would have noticed by looking at the data.
+
+---
+
+## 27. A Stripe account created elsewhere could never be resumed
+
+**Symptom.** Found while reviewing the merge: three migrated users carried Stripe Connect account ids created while connected to development, with status `pending`.
+
+**Diagnosis.** If development had been connected to a different Stripe account than production, or if the keys ever move from test to live mode, those ids are unreachable with the production key. Stripe answers with `account_invalid` or "No such account". `/api/stripe/onboard` always tried to resume the stored account, so those users would have hit "Payments aren't fully configured on this server" on every attempt, with no way out.
+
+**Fix.** `src/lib/stripe-account-errors.ts` recognises exactly those two errors. Network failures, rate limits and authentication errors are deliberately excluded, so a transient failure can never discard a working account. On either error, onboarding clears the stored id and creates a fresh account, using an idempotency key distinct from the original so Stripe cannot replay the cached response for the dead one. Status sync resets the user to `not_started`. Covered by unit tests.
+
+**Lesson.** A stored external id is only valid relative to the credentials that created it. Switching from test to live keys would have orphaned every connected account in the database the same way.
+
+---
+
+## 28. Returning from Stripe onboarding did nothing
+
+**Symptom.** Onboarding sends users back to `/?stripe=return`, or to `/?stripe=refresh` when the link has expired. The dashboard ignored both query parameters.
+
+**Diagnosis.** After finishing onboarding, a user's status changed only when the `account.updated` webhook arrived or they clicked Refresh. An expired link left them on the dashboard with no explanation, although Stripe documents that `refresh_url` should immediately issue a fresh link.
+
+**Fix.** `?stripe=return` now calls `/api/stripe/sync` once and reloads, so a completed setup shows as active straight away. `?stripe=refresh` shows a notice and redirects to a newly created onboarding link. The query string is removed with `history.replaceState` (not the router, which would re-render the page on the server), so reloading the page doesn't repeat either action.
+
+Verified the rest of the Stripe flow on production at the same time. A $1.00 test-mode Checkout session was created through the API and left unpaid. When it expired 30 minutes later, Stripe delivered `checkout.session.expired`, the webhook verified the signature and recorded the event, and the settlement moved to `failed`, which returns the debt to the group's balances. The test row was then removed.
+
+---
+
+## 29. The group page made seven requests before showing anything, and seven more after every change
+
+**Symptom.** On the throttled phone profile, a group took a median of **704ms** to show its data on a warm cache (1.0–1.4s cold), and the dashboard **541ms**. Both rendered a skeleton first.
+
+**Diagnosis.** Both pages were client components. A visit downloaded an empty shell, then the JavaScript, and only then asked for data: two requests on the dashboard, and seven on the group page (`me`, group, guests, scan availability, expenses, balances, settlements). Each request was its own serverless invocation, with its own session check, membership check and, on a cold instance, its own database connection. Every change, such as adding an expense, repeated all seven. Server time was small (20–60ms per request); the cost came from the round trips and the ordering.
+
+**Fix.** `src/server/group-data.ts` now holds all the reads. The existing API routes, a new `/api/groups/:id/overview`, and the pages call the same functions, so the first render and a later refresh can't disagree. Independent queries run concurrently: expenses, shares and guest shares are selected by group, so they no longer wait on a list of expense ids. Both pages are server components that render with the data in the HTML. The client views start from that data, and after a change refresh through one `/overview` request. Results are returned as plain JSON (dates as ISO strings) with a `Jsonified<T>` type, which caught two places where the client types expected strings and the server's were `Date`.
+
+To check the rewrite, the previous production build and the new one were run side by side against the production database, using the same session secret. Every read endpoint was compared for all 17 users, along with `/overview` against the seven old endpoints combined, the server-rendered pages, non-member access, malformed ids and signed-out redirects: **877 of 877 identical**.
+
+**Effect.** Measured on production with the same phone profile, median of 15 runs:
+
+| | Before | After |
+|---|---|---|
+| Group page, time to data | 704ms | **415ms** (−41%) |
+| Dashboard, time to data | 541ms | **364ms** (−33%) |
+| Requests to load a group | 7 | **0** |
+| Requests after each change | 7 | **1** |
+
+---
+
+## 30. Two queries returned rows in whatever order the planner chose
+
+**Symptom.** The old-versus-new comparison in entry 29 matched on everything except one group, where the people listed under an expense, and the guests on another, came back in a different order. The data was identical.
+
+**Diagnosis.** Neither the old share query nor the old guest-share query had an `ORDER BY`. With `EXPLAIN`, the old query was a sequential scan, so it returned rows in physical insertion order. That order matched what the server had shown on 32 of 32 expenses checked, against 10 of 32 for ordering by user id. The new queries join through `expenses`, so the planner could choose a different order, and would again if the tables grew or the plan changed.
+
+**Fix.** Both queries now order by `ctid`. That is the insertion order users had always seen, and shares are never updated in place (edits delete and re-insert them), so it stays stable. The comparison then matched exactly.
+
+**Lesson.** A query without `ORDER BY` returns rows in no promised order, even when it has looked stable for months.
+
+---
+
+## 31. A loading skeleton made the server-rendered page slower
+
+**Symptom.** After entry 29, the group page was still about 220ms slower than the dashboard, even though its server time was only about 85ms longer.
+
+**Diagnosis.** A route-level `loading.tsx` had been added so in-app navigation would show a skeleton straight away. It also wraps the page in Suspense, so a direct visit streamed the skeleton first and the content after it. React 19 deliberately holds back revealing streamed content for a short time after a fallback has been shown, to avoid flicker, so the skeleton was holding the content back. The dashboard escaped only because its data was ready before the first flush. A local A/B test of the same build with and without the loading files, against the production database, confirmed it: the group page went from 555ms to 448ms and the dashboard from 544ms to 368ms.
+
+**Fix.** Removed both `loading.tsx` files, so a direct visit gets the finished page in one response. In-app clicks still get immediate feedback from `NavArrow`, which uses `useLinkStatus` to turn the arrow on the clicked link into a spinner. Without streaming, the pages' `redirect()` is a real 307 again, including for expired or forged cookies. That made the `proxy.ts` added in entry 29 for the same purpose unnecessary, so it was removed.
+
+**Lesson.** A loading state helps only when there is a wait to cover. When the server already has the data, showing a skeleton first makes the page slower.
+
+---
+
+## 32. Duplicate registrations, and malformed ids, returned 500
+
+**Symptom.** The end-to-end run against production registered an email that already existed and got `500 Internal server error` instead of "An account with that email already exists". Requesting `/api/groups/not-a-uuid/expenses` also returned 500.
+
+**Diagnosis.** `isUniqueViolation` checked `error.code === "23505"`. drizzle-orm wraps every driver error in a `DrizzleQueryError`, with the Postgres error, and its code, one level down as `cause`. So the check never matched, and the 409 it was written for had never been returned. A malformed id in the URL failed the same way, as an invalid uuid (`22P02`) that fell through to "unhandled".
+
+**Fix.** `pgErrorCode()` reads the SQLSTATE through the wrapper. `isUniqueViolation` uses it, and `apiHandler` now answers `22P02` with 404, the same answer as a well-formed id that matches nothing. Request bodies are validated with Zod before reaching the database, so in practice only path parameters can produce that error. Tests build the error in the exact shape drizzle throws it.
+
+**Lesson.** A test of an error check needs an error shaped like the real one. A bare `{ code: "23505" }` passes while the real wrapped error fails.
+
+---
+
+## 33. Removing someone else's member gave the wrong reason
+
+**Symptom.** In the end-to-end run, a member who is not the group's creator tried to remove the creator and was told "E2E A is owed $31.09 in this group. Settle up first." (409).
+
+**Diagnosis.** The authorization itself was correct: `canRemoveMember` checks the creator rule first, so the removal could never have gone through. The route, though, chose its error message by looking at the balance before the reason, so a permission refusal was reported as a balance problem. Someone in that position would settle up and then be refused again.
+
+**Fix.** The route answers "Only the group's creator can remove other members." with 403 before anything else, and only then makes the balance message specific.

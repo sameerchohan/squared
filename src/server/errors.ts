@@ -94,6 +94,11 @@ export function apiHandler<Ctx>(handler: Handler<Ctx>): Handler<Ctx> {
       }
       const stripeResponse = stripeErrorResponse(error);
       if (stripeResponse) return stripeResponse;
+      // An id in the URL that isn't even a valid uuid names nothing: the same
+      // answer as one that is valid but doesn't exist, not a server error.
+      if (isMalformedValue(error)) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
 
       console.error("Unhandled API error:", error);
       return Response.json({ error: "Internal server error" }, { status: 500 });
@@ -101,11 +106,35 @@ export function apiHandler<Ctx>(handler: Handler<Ctx>): Handler<Ctx> {
   };
 }
 
+/**
+ * The Postgres SQLSTATE behind an error, if there is one.
+ *
+ * Drizzle wraps every driver error in its own DrizzleQueryError and keeps the
+ * original as `cause`, so the code is usually one level down. Checking only
+ * the top level never matched: a duplicate registration, which this exists
+ * to catch, surfaced as a 500.
+ */
+export function pgErrorCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 3 && current; depth++) {
+    if (typeof current !== "object") return undefined;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
 /** True when a Postgres error is a unique-constraint violation. */
 export function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { code?: string }).code === "23505"
-  );
+  return pgErrorCode(error) === "23505";
+}
+
+/**
+ * True when Postgres refused a value as malformed, e.g. "not-a-uuid" as a
+ * uuid. Request bodies are validated before they get near the database, so
+ * in practice this is an id in the URL that cannot name anything.
+ */
+export function isMalformedValue(error: unknown): boolean {
+  return pgErrorCode(error) === "22P02";
 }
