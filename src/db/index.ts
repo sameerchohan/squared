@@ -7,8 +7,26 @@ import * as schema from "./schema";
 // `next build` and CI free of placeholder credentials. A missing or wrong
 // DATABASE_URL surfaces through /api/health, which the load balancer uses to
 // replace the task and roll a bad deploy back.
+/**
+ * TLS is configured explicitly below, so an `sslmode` in the URL (Neon adds
+ * `sslmode=require`) only makes pg print a deprecation warning, at error
+ * level, on every cold start. Verification is identical either way: pg
+ * already treats `require` as full verification. Dropping it keeps real
+ * errors from drowning in that noise.
+ */
+export function withoutSslMode(url: string | undefined): string | undefined {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: withoutSslMode(process.env.DATABASE_URL),
   // RDS requires TLS. PGSSLMODE=disable opts out for local docker-compose.
   ssl:
     process.env.PGSSLMODE === "disable" ? false : { rejectUnauthorized: true },

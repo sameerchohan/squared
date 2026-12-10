@@ -457,3 +457,15 @@ To check the rewrite, the previous production build and the new one were run sid
 **Diagnosis.** The authorization itself was correct: `canRemoveMember` checks the creator rule first, so the removal could never have gone through. The route, though, chose its error message by looking at the balance before the reason, so a permission refusal was reported as a balance problem. Someone in that position would settle up and then be refused again.
 
 **Fix.** The route answers "Only the group's creator can remove other members." with 403 before anything else, and only then makes the balance message specific.
+
+---
+
+## 34. Every cold start logged a "SECURITY WARNING" at error level
+
+**Symptom.** Filtering production's logs to error level to look for real failures returned 17 lines in 20 minutes. 15 of them were the same `pg` message: "SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'".
+
+**Diagnosis.** Neon's connection string carries `sslmode=require`. The app already configures TLS itself (`ssl: { rejectUnauthorized: true }`), and `pg` already treats `require` as full verification, so the parameter changed nothing except to make `pg` warn about its future meaning, once per cold start. The two real errors in that window (entry 32) were buried among the warnings.
+
+**Fix.** `src/db/index.ts` and `scripts/migrate.mjs` drop `sslmode` from the URL before handing it to `pg`. Verification is unchanged: certificates are still checked against the system trust store with `rejectUnauthorized: true`. A build served against the production database answered health and sign-in with no warning logged.
+
+**Lesson.** Log noise has a cost: it hides the errors you need to see. Fifteen harmless warnings made two real 500s easy to miss.
