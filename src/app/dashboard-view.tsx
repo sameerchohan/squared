@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell, Stat } from "@/components/app-shell";
+import { NavArrow } from "@/components/nav-arrow";
 import {
   Alert,
   Badge,
@@ -17,7 +18,6 @@ import {
   cx,
 } from "@/components/ui";
 import {
-  ArrowRightIcon,
   CardIcon,
   CheckIcon,
   PlusIcon,
@@ -259,7 +259,7 @@ export function DashboardView({
                         </p>
                       </div>
 
-                      <ArrowRightIcon className="h-4 w-4 shrink-0 text-[var(--text-faint)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" />
+                      <NavArrow className="h-4 w-4 shrink-0 text-[var(--text-faint)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" />
                     </Link>
                   </li>
                 ))}
