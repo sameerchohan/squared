@@ -6,6 +6,7 @@ import { apiHandler, ApiError } from "@/server/errors";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/server/config";
 import { getStripe } from "@/server/stripe";
+import { isUnreachableAccountError } from "@/lib/stripe-account-errors";
 
 /**
  * Starts (or resumes) Stripe Connect onboarding: creates the Express account
@@ -26,32 +27,57 @@ export const POST = apiHandler(async (req) => {
   }
 
   const stripe = getStripe();
+  const createLink = (account: string) =>
+    stripe.accountLinks.create({
+      account,
+      refresh_url: `${appUrl()}/?stripe=refresh`,
+      return_url: `${appUrl()}/?stripe=return`,
+      type: "account_onboarding",
+    });
 
-  let accountId = user.stripeAccountId;
-  if (!accountId) {
-    // The idempotency key pins account creation to this user, so a double
-    // click can't create two Stripe accounts.
-    const account = await stripe.accounts.create(
-      {
-        type: "express",
-        email: user.email,
-        capabilities: { transfers: { requested: true } },
-      },
-      { idempotencyKey: `acct-create-${user.id}` }
-    );
-    accountId = account.id;
-    await db
-      .update(users)
-      .set({ stripeAccountId: accountId, stripeOnboardingStatus: "pending" })
-      .where(eq(users.id, user.id));
+  // Resuming an existing account is the common case, so it is tried first.
+  // If the stored account turns out to be unreachable with this platform's
+  // key (created under another Stripe account, or deleted), it is dropped
+  // and a new one is made, rather than leaving the user stuck on an error
+  // they can do nothing about.
+  let replacing: string | null = null;
+  if (user.stripeAccountId) {
+    try {
+      const link = await createLink(user.stripeAccountId);
+      return Response.json({ url: link.url });
+    } catch (error) {
+      if (!isUnreachableAccountError(error)) throw error;
+      console.warn(
+        `Stripe account ${user.stripeAccountId} for user ${user.id} is unreachable with this key; replacing it.`
+      );
+      replacing = user.stripeAccountId;
+      await db
+        .update(users)
+        .set({ stripeAccountId: null, stripeOnboardingStatus: "not_started" })
+        .where(eq(users.id, user.id));
+    }
   }
 
-  const link = await stripe.accountLinks.create({
-    account: accountId,
-    refresh_url: `${appUrl()}/?stripe=refresh`,
-    return_url: `${appUrl()}/?stripe=return`,
-    type: "account_onboarding",
-  });
+  // The idempotency key pins account creation to this user, so a double
+  // click can't create two Stripe accounts. A replacement gets its own key,
+  // so Stripe can't answer with the cached response for the dead account.
+  const account = await stripe.accounts.create(
+    {
+      type: "express",
+      email: user.email,
+      capabilities: { transfers: { requested: true } },
+    },
+    {
+      idempotencyKey: replacing
+        ? `acct-create-${user.id}-replaces-${replacing}`
+        : `acct-create-${user.id}`,
+    }
+  );
+  await db
+    .update(users)
+    .set({ stripeAccountId: account.id, stripeOnboardingStatus: "pending" })
+    .where(eq(users.id, user.id));
 
+  const link = await createLink(account.id);
   return Response.json({ url: link.url });
 });

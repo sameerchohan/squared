@@ -1,15 +1,10 @@
-import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import {
-  expenseGuestShares,
-  expenses,
-  expenseShares,
-  groupGuests,
-} from "@/db/schema";
+import { expenseGuestShares, expenses, expenseShares } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
 import { apiHandler } from "@/server/errors";
+import { loadExpenses } from "@/server/group-data";
 import { resolveSplit, splitSchema } from "@/server/expense-split";
 
 const createExpenseSchema = z.object({
@@ -85,82 +80,6 @@ export const GET = apiHandler(
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
     await requireGroupMember(userId, groupId);
-
-    const expenseRows = await db
-      .select()
-      .from(expenses)
-      .where(eq(expenses.groupId, groupId))
-      .orderBy(desc(expenses.createdAt));
-
-    const expenseIds = expenseRows.map((e) => e.id);
-
-    const shareRows =
-      expenseIds.length === 0
-        ? []
-        : await db
-            .select()
-            .from(expenseShares)
-            .where(inArray(expenseShares.expenseId, expenseIds));
-
-    // Guest names are joined in rather than stored on the share, so renaming a
-    // guest fixes every expense they appear in at once.
-    const guestRows =
-      expenseIds.length === 0
-        ? []
-        : await db
-            .select({
-              expenseId: expenseGuestShares.expenseId,
-              guestId: expenseGuestShares.guestId,
-              sponsorUserId: expenseGuestShares.sponsorUserId,
-              name: groupGuests.name,
-            })
-            .from(expenseGuestShares)
-            .innerJoin(
-              groupGuests,
-              eq(groupGuests.id, expenseGuestShares.guestId)
-            )
-            .where(inArray(expenseGuestShares.expenseId, expenseIds));
-
-    const sharesByExpense = new Map<
-      string,
-      {
-        userId: string;
-        owedCents: number;
-        shareCount: number;
-        coveredBy: string | null;
-      }[]
-    >();
-    for (const share of shareRows) {
-      const list = sharesByExpense.get(share.expenseId) ?? [];
-      list.push({
-        userId: share.userId,
-        owedCents: share.owedCents,
-        shareCount: share.shareCount,
-        coveredBy: share.coveredBy,
-      });
-      sharesByExpense.set(share.expenseId, list);
-    }
-
-    const guestsByExpense = new Map<
-      string,
-      { guestId: string; name: string; sponsorUserId: string }[]
-    >();
-    for (const guest of guestRows) {
-      const list = guestsByExpense.get(guest.expenseId) ?? [];
-      list.push({
-        guestId: guest.guestId,
-        name: guest.name,
-        sponsorUserId: guest.sponsorUserId,
-      });
-      guestsByExpense.set(guest.expenseId, list);
-    }
-
-    return Response.json({
-      expenses: expenseRows.map((e) => ({
-        ...e,
-        shares: sharesByExpense.get(e.id) ?? [],
-        guests: guestsByExpense.get(e.id) ?? [],
-      })),
-    });
+    return Response.json({ expenses: await loadExpenses(groupId) });
   }
 );
