@@ -469,6 +469,16 @@ export function ExpenseForm({
     clearSplitError();
   }
 
+  /** Photograph first, split second: pick the photo and move into the mode
+   *  that can actually hold line items. */
+  function startScan() {
+    if (splitType !== "itemized") {
+      setSplitType("itemized");
+      setErrors((p) => ({ ...p, split: undefined, amount: undefined }));
+    }
+    photoField.current?.click();
+  }
+
   async function handlePhoto(file: File) {
     if (!onScanReceipt) return;
     setScanning(true);
@@ -744,6 +754,47 @@ export function ExpenseForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4 p-5">
       {formError && <Alert>{formError}</Alert>}
+
+      {/* Mounted here rather than beside a button, so it survives the split
+          type changing underneath it. */}
+      {onScanReceipt && (
+        <input
+          ref={photoField}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            // Cleared so picking the same photo twice still fires a change.
+            e.target.value = "";
+            if (file) void handlePhoto(file);
+          }}
+        />
+      )}
+
+      {/* Scanning was reachable only after changing how the split works, which
+          is three steps behind a menu nobody opens. It is the fastest way to
+          fill this form in, so it says so before anything else. */}
+      {onScanReceipt && (
+        <button
+          type="button"
+          onClick={startScan}
+          disabled={scanning}
+          className={cx(
+            "flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed px-3 py-3",
+            "border-[var(--border-strong)] text-[14px] font-medium text-[var(--text-muted)]",
+            "transition-colors duration-150 hover:border-[var(--brand)] hover:bg-[var(--brand-subtle)] hover:text-[var(--brand)]",
+            "disabled:cursor-not-allowed disabled:opacity-60"
+          )}
+        >
+          {scanning ? (
+            <SpinnerIcon className="h-4 w-4" />
+          ) : (
+            <CameraIcon className="h-4 w-4" />
+          )}
+          {scanning ? "Reading the receipt" : "Scan a receipt"}
+        </button>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-[1fr_150px]">
         <Field label="Description" error={errors.description} required>
@@ -1205,21 +1256,9 @@ export function ExpenseForm({
                 <div className="flex items-center gap-1.5">
                 {onScanReceipt && (
                   <>
-                    <input
-                      ref={photoField}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        // Cleared so picking the same photo twice still fires.
-                        e.target.value = "";
-                        if (file) void handlePhoto(file);
-                      }}
-                    />
                     <button
                       type="button"
-                      onClick={() => photoField.current?.click()}
+                      onClick={startScan}
                       disabled={scanning}
                       className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-2.5 text-[13px] font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-60"
                     >
