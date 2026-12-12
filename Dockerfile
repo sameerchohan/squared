@@ -53,6 +53,7 @@ COPY --chown=nextjs:nodejs scripts/migrate.mjs ./scripts/migrate.mjs
 # Seeding runs as a one-off task against a fresh database, using the same
 # task definition as migrations with an overridden command.
 COPY --chown=nextjs:nodejs scripts/seed.mjs ./scripts/seed.mjs
+COPY --chown=nextjs:nodejs scripts/deploy-target.mjs ./scripts/deploy-target.mjs
 
 USER nextjs
 EXPOSE 3000

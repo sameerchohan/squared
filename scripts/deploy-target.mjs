@@ -79,3 +79,32 @@ export function decideMigration(env) {
   }
   return { action: "migrate", url, target: "dev" };
 }
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "postgres", "db"]);
+
+/**
+ * Whether `seed.mjs --reset`, which deletes every row of app data, may run
+ * against this database. A local database always may. Any other host must be
+ * shown not to be production (PROD_DATABASE_HOST set and different), unless
+ * the caller passed --allow-production on purpose: reseeding the public demo
+ * is a real thing to want, but never something to do by pasting the wrong
+ * connection string.
+ *
+ * @returns {{ ok: true } | { ok: false, reason: string }}
+ */
+export function checkResetTarget(url, env, { allowProduction = false } = {}) {
+  const host = hostOf(url);
+  if (!host) return { ok: false, reason: "DATABASE_URL is not a valid URL" };
+  if (LOCAL_HOSTS.has(host.toLowerCase())) return { ok: true };
+
+  const prod = env.PROD_DATABASE_HOST ? normalizeHost(env.PROD_DATABASE_HOST) : null;
+  const isProd = prod !== null && normalizeHost(host) === prod;
+  if (allowProduction) return { ok: true };
+  if (isProd) {
+    return { ok: false, reason: `${host} is the production database. Pass --allow-production if you really mean to wipe it.` };
+  }
+  if (prod === null) {
+    return { ok: false, reason: "Set PROD_DATABASE_HOST so --reset can check this isn't the production database." };
+  }
+  return { ok: true };
+}
