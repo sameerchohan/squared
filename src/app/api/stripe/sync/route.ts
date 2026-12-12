@@ -5,6 +5,7 @@ import { deriveOnboardingStatus } from "@/lib/stripe-status";
 import { requireUserId } from "@/server/auth";
 import { apiHandler, ApiError } from "@/server/errors";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { stripePaymentsEnabled } from "@/server/features";
 import { getStripe } from "@/server/stripe";
 import { isUnreachableAccountError } from "@/lib/stripe-account-errors";
 
@@ -14,6 +15,8 @@ import { isUnreachableAccountError } from "@/lib/stripe-account-errors";
  * local development without a webhook forwarder.
  */
 export const POST = apiHandler(async (req) => {
+  // Stripe is dev-only (DECISIONS.md); elsewhere this route doesn't exist.
+  if (!stripePaymentsEnabled()) throw new ApiError(404, "Not found");
   const userId = await requireUserId();
   enforceRateLimit(`stripe-sync:${clientIp(req)}`, 10, 60_000);
 

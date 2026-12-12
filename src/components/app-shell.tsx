@@ -7,6 +7,7 @@ import { cx } from "./ui";
 import { LogOutIcon, SpinnerIcon, SquaredMark } from "./icons";
 import { ThemeToggle } from "./theme-toggle";
 import { api } from "@/lib/client";
+import type { Features } from "@/server/group-data";
 
 /* The masthead spans the full viewport — the wordmark sits at the left edge
    and the account controls at the right — while everything below it stays in
@@ -14,10 +15,12 @@ import { api } from "@/lib/client";
    the clearest sign of a container that was never designed, only defaulted. */
 export function AppShell({
   user,
+  features,
   hero,
   children,
 }: {
   user: { name: string; email: string };
+  features: Features;
   hero: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -43,6 +46,18 @@ export function AppShell({
 
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--bg)]">
+      {/* Anywhere but prod says so, so a test account on dev is never
+          mistaken for the real app, and a test-mode payment never for a
+          real one. */}
+      {features.appEnv !== "prod" && (
+        <div
+          role="note"
+          className="bg-[var(--warning-subtle)] px-5 py-1 text-center text-[12px] font-medium tracking-wide text-[var(--warning)] sm:px-8"
+        >
+          {features.appEnv.toUpperCase()}
+          {features.stripePayments ? " · Stripe test mode" : ""}
+        </div>
+      )}
       <div className="relative bg-[var(--masthead)] text-[var(--on-masthead)]">
         <div className="masthead-texture pointer-events-none absolute inset-0" aria-hidden="true" />
 
@@ -106,7 +121,9 @@ export function AppShell({
       <footer className="border-t border-[var(--border)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-5 sm:px-8">
           <p className="text-[12px] text-[var(--text-faint)]">
-            Settlements are processed by Stripe. Squared never stores card or bank details.
+            {features.stripePayments
+              ? "Bank transfers run through Stripe in test mode. Squared never stores bank details."
+              : "Squared records who paid whom. The money moves outside the app."}
           </p>
           <p className="text-[12px] text-[var(--text-faint)]">All amounts in USD</p>
         </div>

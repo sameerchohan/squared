@@ -23,6 +23,7 @@ import {
 import { computeNetBalances, simplifyDebts } from "@/lib/balances";
 import { ApiError } from "./errors";
 import { isScanConfigured } from "./receipt-scan";
+import { appEnv, stripePaymentsEnabled } from "./features";
 
 /** What a value looks like after a trip through JSON: dates become strings. */
 export type Jsonified<T> = T extends Date
@@ -37,6 +38,17 @@ export type Jsonified<T> = T extends Date
 function asJson<T>(value: T): Jsonified<T> {
   return JSON.parse(JSON.stringify(value));
 }
+
+/**
+ * Per-deployment switches the client needs to decide what to render. Fixed
+ * for the life of a deployment, so a page reads them once from its first
+ * server render and doesn't refetch them.
+ */
+export function loadFeatures() {
+  return { stripePayments: stripePaymentsEnabled(), appEnv: appEnv() };
+}
+
+export type Features = ReturnType<typeof loadFeatures>;
 
 export async function loadMe(userId: string) {
   const [user] = await db
@@ -347,6 +359,7 @@ export async function loadGroupOverview(userId: string, groupId: string) {
     members: detail.members,
     guests,
     scanEnabled: isScanConfigured(),
+    features: loadFeatures(),
     expenses: expenseList,
     balances,
     settlements: settlementList,
@@ -360,7 +373,7 @@ export async function loadDashboard(userId: string) {
     loadMe(userId),
     loadGroupsForUser(userId),
   ]);
-  return { user, groups: groupList };
+  return { user, groups: groupList, features: loadFeatures() };
 }
 
 export type Dashboard = Awaited<ReturnType<typeof loadDashboard>>;

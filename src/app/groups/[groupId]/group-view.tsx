@@ -41,7 +41,7 @@ import type { StoredItemization } from "@/db/schema";
 import { canModifyExpense } from "@/lib/expense-rules";
 import { formatCents } from "@/lib/format";
 import type { ScannedReceipt } from "@/lib/scanned-receipt";
-import type { GroupOverview } from "@/server/group-data";
+import type { Features, GroupOverview } from "@/server/group-data";
 
 type Me = { id: string; name: string; email: string };
 type Member = {
@@ -109,6 +109,11 @@ export function GroupView({
   const [members, setMembers] = useState<Member[]>(initial?.members ?? []);
   const [guests, setGuests] = useState<Guest[]>(initial?.guests ?? []);
   const [scanEnabled, setScanEnabled] = useState(initial?.scanEnabled ?? false);
+  // Off until the server says otherwise, so a page that arrived without data
+  // never flashes Stripe controls the deployment doesn't offer.
+  const [features, setFeatures] = useState<Features>(
+    initial?.features ?? { stripePayments: false, appEnv: "prod" }
+  );
   const [expenses, setExpenses] = useState<Expense[]>(initial?.expenses ?? []);
   const [balances, setBalances] = useState<Balances | null>(
     initial?.balances ?? null
@@ -152,6 +157,7 @@ export function GroupView({
         setMembers(data.members);
         setGuests(data.guests);
         setScanEnabled(data.scanEnabled);
+        setFeatures(data.features);
         setExpenses(data.expenses);
         setBalances(data.balances);
         setSettlements(data.settlements);
@@ -224,6 +230,7 @@ export function GroupView({
   return (
     <AppShell
       user={me}
+      features={features}
       hero={
         <div className="animate-in">
           <Link
@@ -294,6 +301,7 @@ export function GroupView({
           <div className="flex min-w-0 flex-col gap-6">
             <SettleUpCard
               groupId={groupId}
+              stripePayments={features.stripePayments}
               balances={balances}
               members={members}
               meId={me.id}
@@ -326,6 +334,7 @@ export function GroupView({
             <BalancesCard balances={balances} meId={me.id} />
             <MembersCard
               groupId={groupId}
+              stripePayments={features.stripePayments}
               members={members}
               meId={me.id}
               createdBy={group.createdBy}
@@ -411,6 +420,7 @@ function BalancesCard({
 
 function SettleUpCard({
   groupId,
+  stripePayments,
   balances,
   members,
   meId,
@@ -418,6 +428,7 @@ function SettleUpCard({
   onChanged,
 }: {
   groupId: string;
+  stripePayments: boolean;
   balances: Balances;
   members: Member[];
   meId: string;
@@ -498,7 +509,8 @@ function SettleUpCard({
         <ul className="flex flex-col gap-2.5">
           {mine.map((t, i) => {
             const recipient = members.find((m) => m.id === t.toUser);
-            const canReceive = recipient?.stripeOnboardingStatus === "active";
+            const canReceive =
+              stripePayments && recipient?.stripeOnboardingStatus === "active";
             return (
               <li
                 key={`mine-${i}`}
@@ -511,7 +523,7 @@ function SettleUpCard({
                       {formatCents(t.amountCents)}
                     </span>
                   </p>
-                  {!canReceive && (
+                  {stripePayments && !canReceive && (
                     <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
                       {nameOf(t.toUser)} can&apos;t take card payments here yet.
                       Pay them however you normally do, then mark it paid.
@@ -564,9 +576,9 @@ function SettleUpCard({
         </ul>
 
         <p className="mt-4 border-t border-[var(--border)] pt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">
-          Card payments go through Stripe directly to the recipient&apos;s
-          connected account. Paid another way? Mark it as paid and everyone
-          in the group sees it settled.
+          {stripePayments
+            ? "Card payments go through Stripe directly to the recipient's connected account. Paid another way? Mark it as paid and everyone in the group sees it settled."
+            : "Squared doesn't move the money. Pay however you normally do, then mark it as paid and everyone in the group sees it settled."}
         </p>
       </div>
 
@@ -941,6 +953,7 @@ function SettlementHistory({
 
 function MembersCard({
   groupId,
+  stripePayments,
   members,
   meId,
   createdBy,
@@ -948,6 +961,7 @@ function MembersCard({
   onLeft,
 }: {
   groupId: string;
+  stripePayments: boolean;
   members: Member[];
   meId: string;
   createdBy: string;
@@ -1051,7 +1065,7 @@ function MembersCard({
                     <p className="min-w-0 flex-1 basis-36 truncate text-[12px] text-[var(--text-muted)]">
                       {m.email}
                     </p>
-                    {m.stripeOnboardingStatus === "active" && (
+                    {stripePayments && m.stripeOnboardingStatus === "active" && (
                       <span className="shrink-0">
                         <Badge tone="positive">
                           <CheckIcon className="h-3 w-3" />

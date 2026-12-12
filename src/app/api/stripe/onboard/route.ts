@@ -5,6 +5,7 @@ import { requireUserId } from "@/server/auth";
 import { apiHandler, ApiError } from "@/server/errors";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/server/config";
+import { stripePaymentsEnabled } from "@/server/features";
 import { getStripe } from "@/server/stripe";
 import { isUnreachableAccountError } from "@/lib/stripe-account-errors";
 
@@ -14,6 +15,8 @@ import { isUnreachableAccountError } from "@/lib/stripe-account-errors";
  * are driven by account.updated webhooks, not by this route.
  */
 export const POST = apiHandler(async (req) => {
+  // Stripe is dev-only (DECISIONS.md); elsewhere this route doesn't exist.
+  if (!stripePaymentsEnabled()) throw new ApiError(404, "Not found");
   const userId = await requireUserId();
   enforceRateLimit(`onboard:${clientIp(req)}`, 10, 60_000);
 

@@ -1,11 +1,19 @@
 import type Stripe from "stripe";
 import { apiHandler } from "@/server/errors";
+import { stripePaymentsEnabled } from "@/server/features";
 import { getStripe, getWebhookSecrets } from "@/server/stripe";
 import { handleStripeEvent } from "@/server/webhooks";
 
 // No session auth here — authenticity comes from the Stripe signature over
 // the raw body. Never parse the JSON before verifying it.
+//
+// Where Stripe payments are off (prod), the route answers as if it didn't
+// exist: there is no endpoint for Stripe to deliver to, and nothing that
+// could process an event if one arrived.
 export const POST = apiHandler(async (req) => {
+  if (!stripePaymentsEnabled()) {
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
   const signature = req.headers.get("stripe-signature");
   if (!signature) {
     return Response.json({ error: "Missing signature" }, { status: 400 });

@@ -21,6 +21,16 @@ Every other foreign key cascades. This one deliberately does not: settlements ar
 
 ## Payments
 
+### Real settlements hand off to licensed apps; Stripe stays in test mode on dev
+Moving money from one friend to another is peer-to-peer money transmission. It is on Stripe's restricted-businesses list, and doing it for real needs money transmitter licensing this project does not have. So Squared does what Splitwise does in the US: it records the debt and hands the payment off to an app that is licensed to move it (Venmo, Cash App, Zelle), or takes the payer's word that it was paid.
+
+The Stripe Connect flow stays, on the dev deployment only and in test mode only, because it is the part that shows the payment engineering: destination charges, asynchronous webhooks, idempotency. Prod has `STRIPE_PAYMENTS_ENABLED` unset and no Stripe keys, every Stripe path checks that one flag (`src/server/features.ts`), and the webhook route answers 404.
+
+**Rejected:** keeping Stripe on prod in test mode. A test-mode checkout on the real app invites someone to think they paid a friend.
+
+### `sk_live_` is refused in code, everywhere
+`getStripe()` throws on a key starting `sk_live_` or `rk_live_`, in every environment, not just dev. The rule above is a policy, and a policy kept only in a checklist fails the first time someone pastes the wrong key into the right field. In code it can't be skipped, and a unit test keeps it there.
+
 ### Destination charges, not direct charges
 The payer's PaymentIntent is created on the platform account with `transfer_data.destination` routing funds to the recipient's connected account. The platform is merchant of record: it appears on receipts and owns refunds and disputes.
 
@@ -86,6 +96,13 @@ A NAT gateway costs ~$32/month and buys network *topology*, not access control �
 
 ### The connection pool is constructed lazily
 `new Pool()` does not open sockets — pg connects on first query — so the module imports without credentials and `next build` and CI need no placeholder secrets. A missing `DATABASE_URL` surfaces through the health check, which is the right place for it.
+
+### Dev has its own database, and only its branch migrates it
+On Vercel every Preview deployment gets the project's general Preview variables, and those point at the production database. Dev is a Preview deployment of the `dev` branch with its own `DATABASE_URL` scoped to that branch, pointing at a Neon branch with no real user data.
+
+The deploy script migrates production on production builds, and dev only on a Preview build of `dev` with `APP_ENV=dev`. It refuses a dev migration whose database host is production's (from `PROD_DATABASE_HOST`, or the Neon integration's own host variable), and refuses when it can't tell which host is production, because a missing branch-scoped variable would otherwise fall back to the production one silently.
+
+**Rejected:** a second Vercel project for dev. It isolates the variables just as well, but a branch-scoped Preview keeps one project, one build configuration and one place to look.
 
 ### Migrations run as a separate one-off task
 With several tasks starting at once, migrating at boot means every task races to apply the same DDL. As a distinct step the deploy fails loudly on a bad migration instead of half-migrating under load.
