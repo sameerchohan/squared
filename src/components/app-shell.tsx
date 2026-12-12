@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { cx } from "./ui";
-import { LogOutIcon, SpinnerIcon, SquaredMark } from "./icons";
+import { LogOutIcon, SpinnerIcon, SquaredMark, UserIcon } from "./icons";
 import { ThemeToggle } from "./theme-toggle";
 import { api } from "@/lib/client";
 import type { Features } from "@/server/group-data";
@@ -73,7 +73,11 @@ export function AppShell({
 
             <div className="flex items-center gap-2 sm:gap-3">
               <ThemeToggle />
-              <div className="flex items-center gap-2.5">
+              <Link
+                href="/account"
+                aria-label="Your account and payment details"
+                className="flex items-center gap-2.5 rounded-lg transition-opacity duration-150 hover:opacity-85"
+              >
                 <span
                   title={`${user.name} (${user.email})`}
                   aria-hidden="true"
@@ -87,7 +91,8 @@ export function AppShell({
                     {user.email}
                   </span>
                 </span>
-              </div>
+                <UserIcon className="h-4 w-4 text-[var(--on-masthead-muted)] sm:hidden" />
+              </Link>
 
               <button
                 onClick={signOut}

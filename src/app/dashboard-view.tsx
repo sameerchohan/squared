@@ -25,6 +25,8 @@ import {
 } from "@/components/icons";
 import { api, UnauthorizedError } from "@/lib/client";
 import { formatCents } from "@/lib/format";
+import type { SettlementOption } from "@/lib/settlement-modes";
+import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
 import type { Dashboard } from "@/server/group-data";
 
 type Me = {
@@ -39,6 +41,7 @@ type GroupSummary = {
   createdAt: string;
   memberCount: number;
   netCents: number;
+  awaitingMyConfirmation: number;
 };
 
 /**
@@ -129,6 +132,8 @@ export function DashboardView({
     };
   }, [reloadKey, router]);
 
+  const toConfirm = (groups ?? []).reduce((sum, g) => sum + (g.awaitingMyConfirmation ?? 0), 0);
+
   const totals = useMemo(() => {
     const owed = (groups ?? [])
       .filter((g) => g.netCents > 0)
@@ -209,6 +214,11 @@ export function DashboardView({
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
             <CardHeader title="Your groups" description="Balance shown is your position in each." />
+            {toConfirm > 0 && (
+              <p className="border-b border-[var(--border)] bg-[var(--warning-subtle)] px-5 py-2.5 text-[13px] font-medium text-[var(--warning)]">
+                {toConfirm === 1 ? "1 payment to confirm" : `${toConfirm} payments to confirm`}
+              </p>
+            )}
             {groups.length === 0 ? (
               <EmptyState
                 icon={<UsersIcon className="h-5 w-5" />}
@@ -235,7 +245,16 @@ export function DashboardView({
                         )}
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[15px] font-medium">{g.name}</p>
+                        <p className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-[15px] font-medium">{g.name}</span>
+                          {g.awaitingMyConfirmation > 0 && (
+                            <span className="shrink-0">
+                              <Badge tone="warning">
+                                {g.awaitingMyConfirmation} to confirm
+                              </Badge>
+                            </span>
+                          )}
+                        </p>
                         <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
                           <UsersIcon className="h-3.5 w-3.5" />
                           {g.memberCount} member{g.memberCount === 1 ? "" : "s"}
@@ -270,15 +289,24 @@ export function DashboardView({
             )}
           </Card>
 
-          <CreateGroupCard onCreated={reload} />
+          <CreateGroupCard onCreated={reload} stripeAvailable={initial.features.stripePayments} />
         </div>
       </div>
     </AppShell>
   );
 }
 
-function CreateGroupCard({ onCreated }: { onCreated: () => void }) {
+function CreateGroupCard({
+  onCreated,
+  stripeAvailable,
+}: {
+  onCreated: () => void;
+  stripeAvailable: boolean;
+}) {
   const [name, setName] = useState("");
+  // Payment app by default: real money through apps people already use,
+  // confirmed by whoever it was sent to.
+  const [options, setOptions] = useState<SettlementOption[]>(["payment_app"]);
   const [fieldError, setFieldError] = useState<string | undefined>();
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -294,8 +322,12 @@ function CreateGroupCard({ onCreated }: { onCreated: () => void }) {
     setFieldError(undefined);
     setSubmitting(true);
     try {
-      await api("/api/groups", { method: "POST", body: { name: name.trim() } });
+      await api("/api/groups", {
+        method: "POST",
+        body: { name: name.trim(), settlementOptions: options },
+      });
       setName("");
+      setOptions(["payment_app"]);
       onCreated();
       setJustCreated(true);
       setTimeout(() => setJustCreated(false), 2500);
@@ -333,6 +365,7 @@ function CreateGroupCard({ onCreated }: { onCreated: () => void }) {
             />
           )}
         </Field>
+        <SettlementOptionsPicker value={options} onChange={setOptions} stripeAvailable={stripeAvailable} />
         <Button type="submit" loading={submitting} className="w-full">
           <PlusIcon className="h-4 w-4" />
           Create group
