@@ -478,6 +478,18 @@ To check the rewrite, the previous production build and the new one were run sid
 
 **Diagnosis.** The assumed dev environment, `squared-trip.sameerchohan.com`, turned out not to be a preview at all. It is a separate Vercel project with no git connection, last deployed from the CLI 71 days earlier, on its own Neon project. So there was no dev environment tracking the code, and the previews that did track it were pointed at production.
 
-**Fix.** Dev becomes a Preview deployment of a long-lived `dev` branch, with its own `DATABASE_URL`, `JWT_SECRET` and `APP_ENV=dev` scoped to that branch, on a Neon branch seeded without real user data. `scripts/deploy-target.mjs` decides who may migrate: production builds, and Preview builds of `dev` with `APP_ENV=dev` that can show their database host isn't production's. A dev build that can't tell which host is production refuses, rather than assuming it's safe. Eleven tests cover the decision. The general Preview `DATABASE_URL` and `JWT_SECRET`, which other branches' previews still use, are part of the same rollout's dashboard checklist: they move to the dev database and a non-production secret.
+**Fix.** Dev becomes a Preview deployment of a long-lived `dev` branch, with its own `DATABASE_URL`, `JWT_SECRET` and `APP_ENV=dev` scoped to that branch, on a Neon branch seeded without real user data. `scripts/deploy-target.mjs` decides who may migrate: production builds, and Preview builds of `dev` with `APP_ENV=dev` that can show their database host isn't production's. A dev build that can't tell which host is production refuses, rather than assuming it's safe. Eleven tests cover the decision. `DATABASE_URL` and `JWT_SECRET` are now Production-only, and every other preview gets the dev database and a secret of its own, so no preview can touch production data or mint a production session.
 
 **Lesson.** A guard on one dangerous action (migrating) made the shared database look handled. The bigger risk was the code that runs every day against it.
+
+---
+
+## 36. A schema-only database branch would have failed its first migration
+
+**Symptom.** The dev database was created as a Neon schema-only branch of production, so that no real user's data was ever copied into it. Before pointing a deploy at it, a check showed all 9 application tables present, but `drizzle.__drizzle_migrations` had 0 rows.
+
+**Diagnosis.** A schema-only branch copies every table's definition and none of its rows, and drizzle's migration journal is just another table. With the schema present and the journal empty, the migrator would have tried to apply `0000` again on the first dev deploy and failed on "relation already exists". The migration step runs before the build, so that would have been a failed deploy.
+
+**Fix.** The branch held no data, so both schemas were dropped and the six migrations applied from scratch, the same way CI's migrations job builds a database. The journal then read 6 rows and the seed loaded on top.
+
+**Lesson.** A migration journal is data, not schema. Anything that copies a database's structure without its rows leaves the journal and the tables disagreeing about what's applied.
