@@ -469,3 +469,15 @@ To check the rewrite, the previous production build and the new one were run sid
 **Fix.** `src/db/index.ts` and `scripts/migrate.mjs` drop `sslmode` from the URL before handing it to `pg`. Verification is unchanged: certificates are still checked against the system trust store with `rejectUnauthorized: true`. A build served against the production database answered health and sign-in with no warning logged.
 
 **Lesson.** Log noise has a cost: it hides the errors you need to see. Fifteen harmless warnings made two real 500s easy to miss.
+
+---
+
+## 35. Every preview deployment ran against the production database
+
+**Symptom.** Setting up a separate dev environment started from a comment in `scripts/migrate-on-deploy.mjs`: "Preview deployments share the production DATABASE_URL on Vercel." `vercel env ls` confirmed it, and showed more. `DATABASE_URL` and `JWT_SECRET` on the `squared` project are both scoped to Production *and* Preview, so a preview of any branch, merged or not, reads and writes production data and signs sessions with the production secret. The deploy script only stopped previews from *migrating* production. Their code still ran against it.
+
+**Diagnosis.** The assumed dev environment, `squared-trip.sameerchohan.com`, turned out not to be a preview at all. It is a separate Vercel project with no git connection, last deployed from the CLI 71 days earlier, on its own Neon project. So there was no dev environment tracking the code, and the previews that did track it were pointed at production.
+
+**Fix.** Dev becomes a Preview deployment of a long-lived `dev` branch, with its own `DATABASE_URL`, `JWT_SECRET` and `APP_ENV=dev` scoped to that branch, on a Neon branch seeded without real user data. `scripts/deploy-target.mjs` decides who may migrate: production builds, and Preview builds of `dev` with `APP_ENV=dev` that can show their database host isn't production's. A dev build that can't tell which host is production refuses, rather than assuming it's safe. Eleven tests cover the decision. The general Preview `DATABASE_URL` and `JWT_SECRET`, which other branches' previews still use, are part of the same rollout's dashboard checklist: they move to the dev database and a non-production secret.
+
+**Lesson.** A guard on one dangerous action (migrating) made the shared database look handled. The bigger risk was the code that runs every day against it.

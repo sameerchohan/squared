@@ -26,8 +26,11 @@ export default async function HomePage({
   }
 
   const { stripe } = await searchParams;
+  // Only a deployment with Stripe on has an onboarding flow to return from.
   const stripeReturn =
-    stripe === "return" || stripe === "refresh" ? stripe : null;
+    initial.features.stripePayments && (stripe === "return" || stripe === "refresh")
+      ? stripe
+      : null;
 
   return <DashboardView initial={initial} stripeReturn={stripeReturn} />;
 }

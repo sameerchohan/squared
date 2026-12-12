@@ -4,7 +4,7 @@ Squared splits group expenses like Splitwise, but settling up moves real money. 
 
 **[Live demo →](https://squared.sameerchohan.com)**  ·  sign in as `priya@squared.demo` / `demo1234`
 
-Seeded with three groups so the balance engine has something real to solve: a five-person trip, a shared apartment with rent split by percentage, and a small recurring group. Payments run in Stripe **test mode** — settling up opens a real Stripe Checkout, and card `4242 4242 4242 4242` completes it. No real money moves.
+Seeded with three groups so the balance engine has something real to solve: a five-person trip, a shared apartment with rent split by percentage, and a small recurring group. Stripe runs only on the dev deployment, in **test mode**: no real money moves through Squared, and prod has no Stripe keys at all (see [Environments](#environments)).
 
 **Stack:** Next.js (App Router) · TypeScript · Tailwind · PostgreSQL + Drizzle · Stripe Connect · Vitest · Docker · Terraform (ECS Fargate, RDS, Secrets Manager)
 
@@ -142,12 +142,12 @@ node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 ```
 
 ```bash
-npm test                    # 72 Vitest cases
+npm test                    # 186 Vitest cases
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```
 
-Settlements need Stripe test keys in `.env` plus a webhook forwarder:
+Stripe is off locally unless `.env` sets `STRIPE_PAYMENTS_ENABLED=true` and a test key (`sk_test_…`; a live key is refused). Then run a webhook forwarder:
 
 ```bash
 stripe listen --forward-to localhost:3000/api/stripe/webhook
@@ -156,6 +156,24 @@ stripe listen --forward-to localhost:3000/api/stripe/webhook
 Use card `4242 4242 4242 4242` at checkout. Both parties need to complete Express onboarding before a settlement between them is allowed.
 
 Password reset emails go through [Resend](https://resend.com), configured with `RESEND_API_KEY` and `EMAIL_FROM`. Leave both unset locally: the reset link is written to the server log instead of being sent, which is enough to walk through the whole flow without a verified sending domain.
+
+## Environments
+
+| | Dev | Prod |
+|---|---|---|
+| URL | `squared-trip.sameerchohan.com` | `squared.sameerchohan.com` |
+| Git branch | `dev` (long-lived) | `main` |
+| Vercel environment | Preview, scoped to branch `dev`, with the custom domain assigned to that branch | Production |
+| Database | Its own Neon branch (`dev`), seeded, no real user data | Neon main branch |
+| `APP_ENV` | `dev` | `prod` |
+| `STRIPE_PAYMENTS_ENABLED` | `true` | unset (Stripe features off) |
+| Stripe keys | Test mode (`sk_test_…`) | None |
+
+Every change goes: feature branch → PR into `dev` → CI green → merge → auto-deploys to dev → QA on dev → PR `dev` → `main` → CI green → merge → prod deploy → smoke test on prod.
+
+Both builds migrate their own database before `next build` ([`scripts/deploy-target.mjs`](scripts/deploy-target.mjs)). Production migrates on `VERCEL_ENV=production`. Dev migrates only on a Preview build of branch `dev` with `APP_ENV=dev`, and refuses if its `DATABASE_URL` resolves to the production host. Previews of any other branch never migrate, because they get the general Preview variables, which point at production.
+
+`sk_live_` and `rk_live_` keys are refused in code everywhere. Stripe restricts peer-to-peer money transmission, so real settlements hand off to licensed apps and Stripe exists here to show the payment engineering ([decision](docs/DECISIONS.md#real-settlements-hand-off-to-licensed-apps-stripe-stays-in-test-mode-on-dev)).
 
 ## Deploying
 

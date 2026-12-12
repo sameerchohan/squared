@@ -10,6 +10,7 @@ import { apiHandler, ApiError } from "@/server/errors";
 import { loadSettlements } from "@/server/group-data";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/server/config";
+import { stripePaymentsEnabled } from "@/server/features";
 import { getStripe } from "@/server/stripe";
 
 const createSettlementSchema = z.object({
@@ -42,6 +43,13 @@ export const POST = apiHandler(
     const { toUser, amountCents, method } = createSettlementSchema.parse(
       await req.json()
     );
+
+    // Checked before the transaction so a prod request never takes the
+    // group's lock for a payment that can't be made. getStripe() refuses
+    // too, but only after the settlement row would have been inserted.
+    if (method === "stripe" && !stripePaymentsEnabled()) {
+      throw new ApiError(409, "Bank transfers aren't available here. Mark the payment as paid instead.");
+    }
 
     // Everything that decides whether this settlement is allowed happens
     // inside one transaction, serialized per group by an advisory lock, so

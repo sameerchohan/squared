@@ -25,7 +25,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "Squared — Split expenses, settle up for real",
   description:
-    "Track shared expenses with friends and settle balances with real bank transfers through Stripe.",
+    "Track shared expenses with friends and settle up with the payment apps you already use.",
 };
 
 // Runs before first paint, so a saved theme is applied while the HTML is

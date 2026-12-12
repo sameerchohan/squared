@@ -159,6 +159,7 @@ export function DashboardView({
   return (
     <AppShell
       user={me}
+      features={initial.features}
       hero={
         <div className="animate-in">
           <p className="eyebrow text-[var(--on-masthead-muted)]">Overview</p>
@@ -201,7 +202,9 @@ export function DashboardView({
             <Alert tone="warning">{stripeNotice}</Alert>
           </div>
         )}
-        <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
+        {initial.features.stripePayments && (
+          <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
+        )}
 
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
