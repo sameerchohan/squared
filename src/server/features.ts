@@ -13,12 +13,18 @@ export function stripePaymentsEnabled(): boolean {
 }
 
 /**
- * Which deployment this is, for display only (the dev banner). Anything
- * other than "prod" counts as non-production, so a deployment that forgot to
- * set it shows the banner rather than passing itself off as the real app.
+ * Which deployment this is, for the environment banner. APP_ENV is the
+ * explicit answer (the deploy script reads it too, to decide whether dev may
+ * migrate). Without it, Vercel's own VERCEL_ENV decides, so production never
+ * shows a banner just because a variable was missed, and a preview of a
+ * feature branch says it's a preview rather than claiming to be dev.
  */
-export function appEnv(): "prod" | "dev" | "local" {
+export type AppEnv = "prod" | "dev" | "preview" | "local";
+
+export function appEnv(): AppEnv {
   const env = process.env.APP_ENV;
   if (env === "prod" || env === "dev") return env;
+  if (process.env.VERCEL_ENV === "production") return "prod";
+  if (process.env.VERCEL_ENV === "preview") return "preview";
   return "local";
 }

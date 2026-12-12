@@ -54,7 +54,7 @@ export function AppShell({
           role="note"
           className="bg-[var(--warning-subtle)] px-5 py-1 text-center text-[12px] font-medium tracking-wide text-[var(--warning)] sm:px-8"
         >
-          {features.appEnv === "dev" ? "DEV" : "LOCAL"}
+          {features.appEnv.toUpperCase()}
           {features.stripePayments ? " · Stripe test mode" : ""}
         </div>
       )}
