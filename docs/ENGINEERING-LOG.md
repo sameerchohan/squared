@@ -517,3 +517,15 @@ To check the rewrite, the previous production build and the new one were run sid
 **Fix.** Removal now runs its reads and the delete in one transaction holding the same `pg_advisory_xact_lock(hashtext(group_id))`, so the two operations are serialized per group. The queries inside run one after another, since a transaction is one connection and `pg` is retiring concurrent queries on a single client. Database tests drive the route with a real session stub for payer, payee, creator, bystander and outsider.
 
 **Lesson.** A lock protects an invariant only if every writer that depends on it takes the lock. The settlement path had one; the path that removed the other side of the settlement didn't.
+
+---
+
+## 39. Builds failed when Google Fonts didn't answer
+
+**Symptom.** CI's `ci` job failed twice in one day with `Module not found: Can't resolve '@vercel/turbopack-next/internal/font/google/font'`, 24 times over, once per font file. Both times a re-run of the same commit passed, and the Vercel build of the same commit had passed too.
+
+**Diagnosis.** `next/font/google` downloads the typeface from Google during the build, so it can be served from the app's own domain. When that request fails, Turbopack can't resolve the font module and the whole build fails. The download had nothing to do with the code under review, but a network blip took the build down regardless, and a re-run only hides it until the next time.
+
+**Fix.** IBM Plex Sans is served through `next/font/local` from four committed WOFF2 files (Latin, weights 400 to 700, with the SIL Open Font License beside them). The compiled CSS has four `@font-face` rules pointing at the app's own `/_next/static/media` and no Google URL. The Latin subset is the same one Google served, so no glyph changed.
+
+**Lesson.** A build that fetches from the internet is a build that fails when the internet does. Anything fixed, like a typeface, belongs in the repository.

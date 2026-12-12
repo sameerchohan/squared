@@ -1,14 +1,24 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
 // IBM Plex Sans is drawn for financial and enterprise interfaces: unambiguous
 // digits, a 6 and 8 that never read as each other, and a neutral voice that
 // stays out of the way of the numbers.
-const plexSans = IBM_Plex_Sans({
+//
+// Served from files in the repo (SIL Open Font License, fonts/OFL.txt) rather
+// than next/font/google, which downloads them from Google during every build.
+// That download failed in CI twice in a day and took the build down with it;
+// a build shouldn't depend on a third party being reachable for a typeface
+// that never changes. Latin only, the four weights the interface uses.
+const plexSans = localFont({
+  src: [
+    { path: "./fonts/ibm-plex-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/ibm-plex-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/ibm-plex-sans-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/ibm-plex-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-plex-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
