@@ -1,4 +1,4 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { expenses, expenseShares, settlements, users } from "@/db/schema";
@@ -7,7 +7,7 @@ import { validateSettlement } from "@/lib/settlement-rules";
 import { requireUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
-import { loadSettlements } from "@/server/group-data";
+import { loadSettlements, settlementCountsFilter } from "@/server/group-data";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/server/config";
 import { stripePaymentsEnabled } from "@/server/features";
@@ -95,7 +95,7 @@ export const POST = apiHandler(
         .where(
           and(
             eq(settlements.groupId, groupId),
-            ne(settlements.status, "failed")
+            settlementCountsFilter()
           )
         );
 

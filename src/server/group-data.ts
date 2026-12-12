@@ -8,7 +8,7 @@
 // shape the browser has always received over the API — so a server-rendered
 // first paint hands the client component the same data a refresh would.
 
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   expenseGuestShares,
@@ -21,6 +21,7 @@ import {
   users,
 } from "@/db/schema";
 import { computeNetBalances, simplifyDebts } from "@/lib/balances";
+import { RELEASED_SETTLEMENT_STATUSES } from "@/lib/settlement-rules";
 import { ApiError } from "./errors";
 import { isScanConfigured } from "./receipt-scan";
 import { appEnv, stripePaymentsEnabled } from "./features";
@@ -37,6 +38,16 @@ export type Jsonified<T> = T extends Date
 /** Dates to ISO strings, exactly as Response.json would send them. */
 function asJson<T>(value: T): Jsonified<T> {
   return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * The one filter for "this settlement still counts against the debt", used by
+ * every query that feeds balances. Spelled out once so a new released status
+ * (lib/settlement-rules.ts) takes effect everywhere at the same moment, rather
+ * than in whichever queries someone remembered to update.
+ */
+export function settlementCountsFilter() {
+  return notInArray(settlements.status, [...RELEASED_SETTLEMENT_STATUSES]);
 }
 
 /**
@@ -117,7 +128,7 @@ export async function loadGroupsForUser(userId: string) {
       .where(
         and(
           inArray(settlements.groupId, groupIds),
-          ne(settlements.status, "failed")
+          settlementCountsFilter()
         )
       ),
   ]);
@@ -289,7 +300,7 @@ export async function loadBalances(groupId: string) {
       })
       .from(settlements)
       .where(
-        and(eq(settlements.groupId, groupId), ne(settlements.status, "failed"))
+        and(eq(settlements.groupId, groupId), settlementCountsFilter())
       ),
     db
       .select({ id: users.id, name: users.name })

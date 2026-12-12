@@ -14,6 +14,28 @@ No float ever touches a monetary value. Splitting $100 three ways cannot be done
 ### The database enforces the invariants, not just the app
 `CHECK` constraints on amount signs and every enum-shaped column; `UNIQUE` on all Stripe object ids. If the application logic above it ever fails, the database still refuses a double-recorded charge or a negative expense.
 
+### A group's settle-up options are two columns, not a list
+A group stores `manual_settlement_mode` (`none`, `trust` or `payment_app`) and `ach_enabled`, not an array of chosen options. The invalid combinations then can't be written at all: Trust and Payment app together has no column value, and "nothing" is refused by `CHECK (manual_settlement_mode <> 'none' OR ach_enabled)`. Every group that existed before gets the defaults, `trust` and `false`, which is exactly what those groups could already do without Stripe.
+
+**Rejected:** a `text[]` of options with a check over its contents. It can express the same rules, but only by listing every forbidden combination, and the next option added would have to be checked against all of them.
+
+### Payment apps are confirmed by the payee, Trust by the payer, and a group picks one
+Squared can't see a Venmo, Cash App or Zelle payment; none of them has a public API for it. So someone has to vouch for it. With Trust, the payer marks it paid and it counts immediately (stored as `method = 'cash'`, its original name, so history and the old code keep working). With Payment app, the payer says it's sent and it only becomes `succeeded` when the payee taps "Got it". The person who'd be out of pocket if it never arrived is the one who confirms.
+
+A group can't have both, because then the same payment has two possible answers to "who says this happened", and a payer could pick whichever skips the other person. ACH sits alongside either, because Stripe confirms it, not a member.
+
+### A payment awaiting confirmation holds the debt, and only one per pair
+`awaiting_confirmation` counts against the balance the moment the payer says it's sent, as a pending Stripe payment already did. Otherwise the payer would still see the debt and could pay it twice before the payee checks Venmo. If the payee declines, or the payer cancels, the settlement moves to a released status and the debt comes back.
+
+Which statuses count is defined once (`RELEASED_SETTLEMENT_STATUSES` and `COUNTING_SETTLEMENT_STATUSES` in [`settlement-rules.ts`](../src/lib/settlement-rules.ts)), with a test that fails if a new status isn't placed in exactly one list, and one Drizzle filter that every balance query uses.
+
+A partial unique index allows one open claim per payer, payee and group (`WHERE status = 'awaiting_confirmation'`). It keeps the payee's list of things to confirm short, stops a payer piling up claims, and, being in the database, holds under concurrent requests: a test opens two transactions and shows the second insert waits and is refused.
+
+### Payment handles are visible only in context
+Venmo usernames, cashtags, phone numbers and Zelle contacts are personal. They are never returned by a list or overview endpoint, not even a user's own, and are only meant to be sent to a member who is paying that person, for that payment. A test calls every read endpoint as payer, payee and outsider and searches the whole response for each handle value and field name, so a new field that leaks one fails however it's named.
+
+The database checks each handle's format too, so a value written outside the API can't produce a broken or misleading payment link.
+
 ### `settlements.group_id` does not cascade
 Every other foreign key cascades. This one deliberately does not: settlements are money-movement records and must survive an attempt to delete their group. The consequence is that a group with payment history cannot be hard-deleted, which is the correct outcome.
 
@@ -87,7 +109,7 @@ Balance validation reads state and then writes, which is a race: two tabs could 
 Letting any member delete would mean a debtor could quietly erase what they owe. Tying the record to whoever actually spent the money keeps the ledger honest.
 
 ### Members carrying a balance cannot be removed
-Removing a debtor would destroy the record of what they owe; removing a creditor would destroy what the group owes them. A member who paid for any expense also cannot be removed, because `expenses.paid_by` has no cascade and the reference would be orphaned. The rule lives in a [pure module](../src/lib/membership-rules.ts) with its own tests, and the route calls that module — a tested rule that production does not use proves nothing.
+Removing a debtor would destroy the record of what they owe; removing a creditor would destroy what the group owes them. A member with a payment-app settlement still awaiting confirmation, as payer or payee, can't leave or be removed either: their balance reads zero, but nobody has confirmed the money arrived, and removing them would leave a claim no one could resolve. The check and the delete run under the same per-group advisory lock as settlement creation, so a payment can't be recorded in between. A member who paid for any expense also cannot be removed, because `expenses.paid_by` has no cascade and the reference would be orphaned. The rule lives in a [pure module](../src/lib/membership-rules.ts) with its own tests, and the route calls that module — a tested rule that production does not use proves nothing.
 
 ---
 

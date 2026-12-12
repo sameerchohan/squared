@@ -1,7 +1,8 @@
-import { and, eq, ne } from "drizzle-orm";
-import { db } from "@/db";
+import { and, eq } from "drizzle-orm";
+import { db, type DbTransaction } from "@/db";
 import { expenses, expenseShares, settlements } from "@/db/schema";
 import { computeNetBalances } from "@/lib/balances";
+import { settlementCountsFilter } from "./group-data";
 
 /**
  * The net position of every member of a group, computed the same way the
@@ -9,8 +10,11 @@ import { computeNetBalances } from "@/lib/balances";
  * destroy the record of what they owe, so membership changes are gated on
  * this rather than on trust.
  */
-export async function groupNetBalances(groupId: string) {
-  const shareRows = await db
+export async function groupNetBalances(
+  groupId: string,
+  executor: typeof db | DbTransaction = db
+) {
+  const shareRows = await executor
     .select({
       paidBy: expenses.paidBy,
       userId: expenseShares.userId,
@@ -20,14 +24,14 @@ export async function groupNetBalances(groupId: string) {
     .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
     .where(eq(expenses.groupId, groupId));
 
-  const settlementRows = await db
+  const settlementRows = await executor
     .select({
       fromUser: settlements.fromUser,
       toUser: settlements.toUser,
       amountCents: settlements.amountCents,
     })
     .from(settlements)
-    .where(and(eq(settlements.groupId, groupId), ne(settlements.status, "failed")));
+    .where(and(eq(settlements.groupId, groupId), settlementCountsFilter()));
 
   return computeNetBalances(
     shareRows.map((row) => ({

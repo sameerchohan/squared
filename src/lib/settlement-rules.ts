@@ -1,3 +1,33 @@
+import type { SettlementStatus } from "@/db/schema";
+
+// Settlements in these states no longer hold any part of a debt: the debt is
+// back in the group's balances.
+export const RELEASED_SETTLEMENT_STATUSES = [
+  "failed",
+  "declined",
+  "canceled",
+  "reversed",
+] as const satisfies readonly SettlementStatus[];
+
+// These count against the debt, including the in-flight states (pending,
+// processing, awaiting_confirmation). Counting those reserves the debt, so it
+// can't be paid twice while one payment is still on its way.
+//
+// Both lists are spelled out rather than one being "everything else", so a
+// status added later has to be placed in one of them on purpose. A test fails
+// until it is.
+export const COUNTING_SETTLEMENT_STATUSES = [
+  "pending",
+  "processing",
+  "awaiting_confirmation",
+  "succeeded",
+] as const satisfies readonly SettlementStatus[];
+
+/** Whether a settlement in this state still counts against the debt. */
+export function settlementCounts(status: SettlementStatus): boolean {
+  return !(RELEASED_SETTLEMENT_STATUSES as readonly string[]).includes(status);
+}
+
 // Server-side settlement validation. The client proposes (recipient, amount),
 // but the source of truth is the group's net balances computed fresh from the
 // database — inside the same advisory-locked transaction that inserts the
