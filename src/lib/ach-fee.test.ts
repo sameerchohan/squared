@@ -73,13 +73,18 @@ describe("achGrossUp", () => {
     for (let d = 1; d <= 70_000; d++) debts.push(d);
     for (let d = 70_000; d <= 99_999_999; d = Math.floor(d * 1.37) + 11) debts.push(d);
     debts.push(99_999_999);
+    // Checked in plain code and asserted once: 70,000 expect() calls cost
+    // more than the arithmetic they check.
+    const wrong: string[] = [];
     for (const debt of debts) {
       const { totalCents, feeCents } = achGrossUp(debt);
-      expect(totalCents - debt).toBe(feeCents);
-      expect(coversDebt(debt, totalCents), `debt ${debt}`).toBe(true);
-      expect(coversDebt(debt, totalCents - 1), `debt ${debt}: one cent less`).toBe(false);
-      expect(Number.isInteger(totalCents) && Number.isInteger(feeCents)).toBe(true);
+      if (totalCents - debt !== feeCents) wrong.push(`${debt}: fee doesn't add up`);
+      if (!coversDebt(debt, totalCents)) wrong.push(`${debt}: total doesn't cover the debt`);
+      if (coversDebt(debt, totalCents - 1)) wrong.push(`${debt}: one cent less would do`);
+      if (!Number.isInteger(totalCents) || !Number.isInteger(feeCents)) wrong.push(`${debt}: not whole cents`);
     }
+    expect(wrong).toEqual([]);
+    expect(debts.length).toBeGreaterThan(70_000);
   });
 
   it.each([0, -1, 1.5, 100_000_000, Number.NaN, Number.POSITIVE_INFINITY])("refuses a debt of %s", (debt) => {

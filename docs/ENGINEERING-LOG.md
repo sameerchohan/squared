@@ -529,3 +529,17 @@ To check the rewrite, the previous production build and the new one were run sid
 **Fix.** IBM Plex Sans is served through `next/font/local` from four committed WOFF2 files (Latin, weights 400 to 700, with the SIL Open Font License beside them). The compiled CSS has four `@font-face` rules pointing at the app's own `/_next/static/media` and no Google URL. The Latin subset is the same one Google served, so no glyph changed.
 
 **Lesson.** A build that fetches from the internet is a build that fails when the internet does. Anything fixed, like a typeface, belongs in the repository.
+
+---
+
+## 40. A race test that passed with the locks removed
+
+**Symptom.** Checking whether the new tests could fail, the test for "a confirm and a cancel arrive at the same moment, only one wins" still passed three runs in a row after both the advisory lock and the `FOR UPDATE` row lock were taken out of the resolve route.
+
+**Diagnosis.** The test fired the two requests with `Promise.all` and asserted one 200 and one 409. Two requests from one process rarely overlap inside the few milliseconds that matter: the first usually committed before the second read the row, so the second saw "already confirmed" and returned 409 without any lock involved. A first fix, checking that the second request was "still running after 500ms", passed without the lock too: against a remote database a handful of round trips takes that long on its own.
+
+**Fix.** The race is now forced and observed rather than hoped for. `holdTransaction()` opens a transaction on its own connection, takes the group's lock and makes the conflicting change; the request under test runs; `someoneIsBlocked()` asks `pg_locks` until a session is waiting on a lock it hasn't been granted; only then is the held transaction committed, and the request has to see the change. With the locks removed, the resolve test and the "can't pay the same debt twice" test now fail every time. The held transaction rolls itself back if a test fails first, so one failure can't hang the suite.
+
+The same check showed one thing working that wasn't expected to need the lock: two simultaneous payment-app claims for the same pair are refused even without it, because the partial unique index makes the second insert wait on the first's uncommitted row. That test is kept as evidence the index holds on its own.
+
+**Lesson.** A concurrency test that passes isn't evidence until it has been seen to fail without the thing it protects. Forcing the overlap and asking the database who is waiting makes it deterministic.
