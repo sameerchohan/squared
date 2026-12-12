@@ -169,7 +169,11 @@ Password reset emails go through [Resend](https://resend.com), configured with `
 | Database | Its own Neon branch (`dev`), seeded, no real user data | Neon main branch |
 | `APP_ENV` | `dev` | `prod` |
 | `STRIPE_PAYMENTS_ENABLED` | `true` | unset (Stripe features off) |
-| Stripe keys | Test mode (`sk_test_…`) | None |
+| Stripe keys | Test mode (`sk_test_…`), added with the bank-transfer work | None |
+
+Every other preview deployment gets the dev database and a non-production `JWT_SECRET`. Only Production sees the production database URL and signing secret.
+
+The dev database was created as a schema-only Neon branch, so no real user's data was ever copied, and then rebuilt by running the migrations from scratch (engineering log, entry 36).
 
 Every change goes: feature branch → PR into `dev` → CI green → merge → auto-deploys to dev → QA on dev → PR `dev` → `main` → CI green → merge → prod deploy → smoke test on prod.
 

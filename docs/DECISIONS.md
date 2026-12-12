@@ -28,6 +28,11 @@ The Stripe Connect flow stays, on the dev deployment only and in test mode only,
 
 **Rejected:** keeping Stripe on prod in test mode. A test-mode checkout on the real app invites someone to think they paid a friend.
 
+### Dev and prod share one Stripe test account, for now
+Dev uses the same test-mode account as prod rather than its own sandbox. Every endpoint in an account receives every event, so prod's webhook will also see dev's test events. That is harmless: the handlers find rows by Checkout session or connected-account id, dev's ids match nothing in prod's database, and the event is recorded and ignored. Prod's Stripe keys and endpoints are removed when settlement modes reach prod, after which dev is the only consumer.
+
+**Rejected:** a separate sandbox now. It isolates logs cleanly but means another set of keys and endpoints to manage, for an overlap that ends in one release.
+
 ### `sk_live_` is refused in code, everywhere
 `getStripe()` throws on a key starting `sk_live_` or `rk_live_`, in every environment, not just dev. The rule above is a policy, and a policy kept only in a checklist fails the first time someone pastes the wrong key into the right field. In code it can't be skipped, and a unit test keeps it there.
 
