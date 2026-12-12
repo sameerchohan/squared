@@ -41,6 +41,7 @@ import type { StoredItemization } from "@/db/schema";
 import { canModifyExpense } from "@/lib/expense-rules";
 import { formatCents } from "@/lib/format";
 import type { ScannedReceipt } from "@/lib/scanned-receipt";
+import type { SettlementStatus } from "@/db/schema";
 import type { Features, GroupOverview } from "@/server/group-data";
 
 type Me = { id: string; name: string; email: string };
@@ -879,14 +880,20 @@ function ExpenseList({
   );
 }
 
+// Keyed by every status, so adding one to the schema fails the build here
+// until it has a label, instead of showing its raw name in history.
 const SETTLEMENT_STATUS: Record<
-  string,
+  SettlementStatus,
   { label: string; tone: "neutral" | "positive" | "negative" | "warning" }
 > = {
   pending: { label: "Awaiting payment", tone: "warning" },
   processing: { label: "Processing", tone: "warning" },
   succeeded: { label: "Paid", tone: "positive" },
   failed: { label: "Failed", tone: "negative" },
+  awaiting_confirmation: { label: "Waiting for confirmation", tone: "warning" },
+  declined: { label: "Declined", tone: "neutral" },
+  canceled: { label: "Canceled", tone: "neutral" },
+  reversed: { label: "Reversed", tone: "negative" },
 };
 
 function SettlementHistory({
@@ -914,7 +921,7 @@ function SettlementHistory({
     >
       <ul className="divide-y divide-[var(--border)]">
         {settlements.map((s) => {
-          const status = SETTLEMENT_STATUS[s.status] ?? {
+          const status = SETTLEMENT_STATUS[s.status as SettlementStatus] ?? {
             label: s.status,
             tone: "neutral" as const,
           };

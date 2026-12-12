@@ -144,7 +144,9 @@ node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 `--reset` deletes all app data first. Against anything other than a local database it refuses unless `PROD_DATABASE_HOST` is set and differs from the target, so a pasted production URL can't be wiped by accident (`--allow-production` overrides it on purpose).
 
 ```bash
-npm test                    # 198 Vitest cases
+npm test                    # 206 Vitest cases, no database needed
+TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
+  npm run test:db           # 88 cases against real Postgres (wipes that database)
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```
@@ -204,7 +206,7 @@ That exercise found six failures a clean plan had never surfaced — a certifica
 Two documents cover the parts a README shouldn't carry:
 
 - **[Decision record](docs/DECISIONS.md)** — why the project is built this way, including the options rejected: destination charges over direct charges, Express over Custom accounts, stable Stripe v1 over the v2 preview, greedy debt simplification and where it stops being optimal, and the NAT gateway as a cost/topology trade rather than a default.
-- **[Engineering log](docs/ENGINEERING-LOG.md)** — twenty-one bugs, how each was diagnosed, and what it changed. Several were only findable by running against real Postgres, real AWS, and real Stripe; all of them would have passed a code review. The last seven come from the day this infrastructure was first actually applied.
+- **[Engineering log](docs/ENGINEERING-LOG.md)** — thirty-eight bugs, how each was diagnosed, and what it changed. Several were only findable by running against real Postgres, real AWS, and real Stripe; all of them would have passed a code review. The last seven come from the day this infrastructure was first actually applied.
 
 ---
 

@@ -82,6 +82,14 @@ jobs:
             exit 1
           fi
 
+      # Constraints, concurrency and route handlers against the real schema
+      # just migrated above. The tests empty every table, which is why they
+      # run only against this throwaway service container.
+      - name: Database tests
+        run: npm run test:db
+        env:
+          TEST_DATABASE_URL: postgresql://squared:squared@localhost:5432/squared
+
   docker:
     name: docker
     runs-on: ubuntu-latest

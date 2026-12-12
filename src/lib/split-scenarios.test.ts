@@ -353,7 +353,10 @@ describe("whatever the numbers, the money always adds up", () => {
         );
       }
     }
-  });
+    // A thousand bills is CPU-bound and usually well under a second, but on a
+    // loaded machine it brushed the 5s default. Failing on a timeout here
+    // would say nothing about whether the money adds up.
+  }, 30_000);
 
   it("holds for equal splits with covering, however they are arranged", () => {
     const random = rng(7654321);

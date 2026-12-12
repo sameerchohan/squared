@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canRemoveMember } from "./membership-rules";
+import { canRemoveMember, PENDING_CONFIRMATION_REASON } from "./membership-rules";
 
 const base = {
   actorId: "owner",
@@ -8,6 +8,7 @@ const base = {
   targetNetCents: 0,
   targetPaidExpenseCount: 0,
   memberCount: 3,
+  targetHasPendingConfirmation: false,
 };
 
 describe("canRemoveMember", () => {
@@ -44,5 +45,35 @@ describe("canRemoveMember", () => {
     expect(
       canRemoveMember({ ...base, actorId: "solo", targetId: "solo", memberCount: 1 }).ok
     ).toBe(false);
+  });
+
+  describe("with a payment waiting for confirmation", () => {
+    const pending = { ...base, targetHasPendingConfirmation: true };
+
+    it("refuses to remove them, even though their balance reads zero", () => {
+      expect(canRemoveMember(pending)).toEqual({
+        ok: false,
+        reason: PENDING_CONFIRMATION_REASON,
+      });
+    });
+
+    it("refuses to let them leave", () => {
+      expect(canRemoveMember({ ...pending, actorId: "member" }).ok).toBe(false);
+    });
+
+    it("still answers a permission problem first", () => {
+      const result = canRemoveMember({ ...pending, actorId: "bystander" });
+      expect(result).toEqual({
+        ok: false,
+        reason: "Only the group's creator can remove other members.",
+      });
+    });
+
+    it("mentions the pending payment before any balance", () => {
+      expect(canRemoveMember({ ...pending, targetNetCents: -500 })).toEqual({
+        ok: false,
+        reason: PENDING_CONFIRMATION_REASON,
+      });
+    });
   });
 });

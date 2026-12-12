@@ -493,3 +493,27 @@ To check the rewrite, the previous production build and the new one were run sid
 **Fix.** The branch held no data, so both schemas were dropped and the six migrations applied from scratch, the same way CI's migrations job builds a database. The journal then read 6 rows and the seed loaded on top.
 
 **Lesson.** A migration journal is data, not schema. Anything that copies a database's structure without its rows leaves the journal and the tables disagreeing about what's applied.
+
+---
+
+## 37. A phone-number CHECK that would have broken every phone save
+
+**Symptom.** Reading the generated migration for the new payment-handle columns, the phone constraint said `phone_e164 ~ '^+[1-9][0-9]{7,14}$'`. The schema in TypeScript said `'^\+[1-9]…'`.
+
+**Diagnosis.** The constraint is written inside a tagged template (`` sql`…` ``), and in a template literal `\+` is just `+`, so the backslash never reached SQL. `^+` isn't a valid Postgres regex: a quantifier after an anchor fails with "quantifier operand invalid". The migration would still have applied, because every existing row's phone is NULL and `phone_e164 IS NULL OR …` never evaluates the regex. So the failure would have waited for the first person to save a phone number, and then every save would have failed with a 500, for everyone.
+
+**Fix.** The pattern uses `[+]`, a character class that needs no escaping in any of the layers between TypeScript and Postgres. Database tests save a valid number and assert that `2815550123`, `1+2815550123` and four other malformed values are each refused by `users_phone_e164_check`, named explicitly so a test can't pass because some other rule, or an invalid pattern, failed.
+
+**Lesson.** A regex in SQL in a template string goes through two escaping layers, and a pattern behind `IS NULL OR` isn't checked until the first real value arrives, which is after the deploy. Read the generated SQL, and test the constraint with a value it should accept as well as ones it should refuse.
+
+---
+
+## 38. Removing a member could race with recording a payment
+
+**Symptom.** Found while adding the rule that a member with a payment awaiting confirmation can't leave. The removal route read the member's balance and then deleted the membership, in separate statements with no lock.
+
+**Diagnosis.** Settlement creation validates and inserts under a per-group advisory lock; removal didn't take it. So between removal reading "balance zero" and deleting the membership, a settlement could be recorded against that member, leaving a payment, or with this release a claim waiting for confirmation, attached to someone no longer in the group.
+
+**Fix.** Removal now runs its reads and the delete in one transaction holding the same `pg_advisory_xact_lock(hashtext(group_id))`, so the two operations are serialized per group. The queries inside run one after another, since a transaction is one connection and `pg` is retiring concurrent queries on a single client. Database tests drive the route with a real session stub for payer, payee, creator, bystander and outsider.
+
+**Lesson.** A lock protects an invariant only if every writer that depends on it takes the lock. The settlement path had one; the path that removed the other side of the settlement didn't.
