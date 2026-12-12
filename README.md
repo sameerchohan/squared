@@ -144,7 +144,7 @@ node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 `--reset` deletes all app data first. Against anything other than a local database it refuses unless `PROD_DATABASE_HOST` is set and differs from the target, so a pasted production URL can't be wiped by accident (`--allow-production` overrides it on purpose).
 
 ```bash
-npm test                    # 206 Vitest cases, no database needed
+npm test                    # 379 Vitest cases, no database needed
 TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
   npm run test:db           # 88 cases against real Postgres (wipes that database)
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
