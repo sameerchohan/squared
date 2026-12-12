@@ -163,7 +163,7 @@ Password reset emails go through [Resend](https://resend.com), configured with `
 
 | | Dev | Prod |
 |---|---|---|
-| URL | `squared-trip.sameerchohan.com` | `squared.sameerchohan.com` |
+| URL | `dev-squared.sameerchohan.com` | `squared.sameerchohan.com` |
 | Git branch | `dev` (long-lived) | `main` |
 | Vercel environment | Preview, scoped to branch `dev`, with the custom domain assigned to that branch | Production |
 | Database | Its own Neon branch (`dev`), seeded, no real user data | Neon main branch |

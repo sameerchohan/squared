@@ -109,6 +109,13 @@ The deploy script migrates production on production builds, and dev only on a Pr
 
 **Rejected:** a second Vercel project for dev. It isolates the variables just as well, but a branch-scoped Preview keeps one project, one build configuration and one place to look.
 
+### Preview deployments are public
+Vercel puts preview deployments behind a Vercel login by default, and that covered dev's custom domain too. It is turned off: dev has to be reachable by test users who don't have Vercel accounts, by phones running the payment-app checks, and by Stripe's webhooks.
+
+That is only safe because of the entry above. No preview has the production database URL or the production session secret, so the worst a public preview exposes is dev's seeded demo data.
+
+**Rejected:** keeping the login and handing out bypass links. Every tester and every webhook would need the secret, and it would end up in URLs anyway.
+
 ### Migrations run as a separate one-off task
 With several tasks starting at once, migrating at boot means every task races to apply the same DDL. As a distinct step the deploy fails loudly on a bad migration instead of half-migrating under load.
 
