@@ -24,6 +24,13 @@ Squared can't see a Venmo, Cash App or Zelle payment; none of them has a public 
 
 A group can't have both, because then the same payment has two possible answers to "who says this happened", and a payer could pick whichever skips the other person. ACH sits alongside either, because Stripe confirms it, not a member.
 
+### Venmo links: the username link first, the phone scheme as a fallback
+For a recipient with a Venmo username, the hand-off is `https://venmo.com/{username}?txn=pay&amount=…&note=…`. It's a universal link: on a phone with Venmo it opens the app, anywhere else it opens venmo.com, so one link works on every device.
+
+Without a username but with a US phone number, it falls back to `venmo://paycharge?recipients={ten digits}…`. Venmo doesn't document phone numbers as recipients, so the option is marked best effort, the UI tells the payer to search by name if Venmo can't find the person, and it's only offered on touch devices, since an app scheme does nothing in a desktop browser. Cash App's link carries the amount but no note. Zelle has no link at all, because it lives inside each bank's app, so the payer gets the contact and amount to copy. The account email is never used as a Zelle fallback: Zelle works with whatever the person registered, which may not be the address they signed up with.
+
+The note reads `Squared · {group}`, cut to 140 characters by code point so an emoji is never split, with control characters removed before encoding.
+
 ### A payment awaiting confirmation holds the debt, and only one per pair
 `awaiting_confirmation` counts against the balance the moment the payer says it's sent, as a pending Stripe payment already did. Otherwise the payer would still see the debt and could pay it twice before the payee checks Venmo. If the payee declines, or the payer cancels, the settlement moves to a released status and the debt comes back.
 
@@ -73,8 +80,12 @@ Stripe now steers new Connect integrations to `POST /v2/core/accounts`. Probing 
 
 Staying on stable v1 (via the Accounts v1 support setting) because preview APIs change without notice, and the webhook idempotency and onboarding state machine — the most carefully tested parts of this project — are built on v1's event model. Rebuilding proven logic against an API that can shift underneath it is the wrong trade for something meant to keep working.
 
-### The platform absorbs Stripe's fee
-No `application_fee_amount` is set, so the recipient receives the full amount and the platform pays ~2.9% + 30¢. Deliberate for a portfolio project with no real settlements. For anything real, a payer-side surcharge is the option that preserves the app's core invariant — *you're owed $50, you get $50* — where `on_behalf_of` would quietly break it.
+### The payer pays the bank-transfer fee
+ACH settlements (dev only) charge the payer the debt plus Stripe's fee, and the fee goes to the platform as `application_fee_amount`. Stripe takes 0.8% of the charged amount, capped at $5, so the fee can't simply be 0.8% of the debt: Stripe takes its cut of the *total*. [`ach-fee.ts`](../src/lib/ach-fee.ts) finds the smallest total where `total − fee(total) ≥ debt`, in integer cents, so the recipient receives exactly what they're owed. On a $60 debt that's $60.49. A test sweeps every debt from 1¢ to $700 and a spread up to the maximum, checking the total covers the debt and one cent less wouldn't.
+
+`amount_cents` stays the debt alone and the fee is stored separately in `fee_cents`, so balances never see it and history shows what was owed.
+
+**Previously, and why it changed:** for card payments no `application_fee_amount` was set, so the platform paid ~2.9% + 30¢ and the recipient got the full amount. That was fine for a portfolio project with no real settlements. The same note said a payer-side surcharge was the right fix for anything real, because it keeps the core invariant (*you're owed $50, you get $50*), where `on_behalf_of` would quietly break it. Bank transfers are that fix.
 
 ### A payment made outside the app is recorded, not simulated
 Settling only through Stripe is correct for a product that moves money, and wrong for the case where the money already moved: friends who paid each other in cash have a real, settled debt the app would otherwise keep insisting is open.

@@ -1,4 +1,4 @@
-import type { SettlementStatus } from "@/db/schema";
+import type { SettlementMethod, SettlementStatus } from "@/db/schema";
 
 // Settlements in these states no longer hold any part of a debt: the debt is
 // back in the group's balances.
@@ -76,4 +76,101 @@ export function validateSettlement(
   }
 
   return { ok: true };
+}
+
+export type ResolveAction =
+  | { type: "confirm" }
+  | { type: "decline"; reason?: string | null }
+  | { type: "cancel" };
+
+export type TransitionResult =
+  | { ok: true; value: { status: SettlementStatus; declineReason: string | null } }
+  | { ok: false; code: "forbidden" | "conflict" | "invalid"; reason: string };
+
+export const DECLINE_REASON_MAX = 200;
+
+const ALREADY: Partial<Record<SettlementStatus, string>> = {
+  succeeded: "This payment was already confirmed.",
+  declined: "This payment was already declined.",
+  canceled: "This payment was already canceled.",
+};
+
+/**
+ * What happens to a payment-app settlement when one of the two people on it
+ * acts. Only the payee can say the money arrived or didn't; only the payer
+ * can withdraw the claim. The person who'd be out of pocket if the payment
+ * never happened is the one who decides it did.
+ *
+ * Whoever isn't on the payment is refused before anything else, so the
+ * answer to an outsider says nothing about the payment's state. A party
+ * acting on a payment that's no longer waiting gets "conflict", which is what
+ * a double-tapped Got it produces.
+ */
+export function transitionSettlement(
+  settlement: {
+    status: SettlementStatus | string;
+    method: SettlementMethod | string;
+    fromUser: string;
+    toUser: string;
+  },
+  actorId: string,
+  action: ResolveAction
+): TransitionResult {
+  const isPayer = actorId === settlement.fromUser;
+  const isPayee = actorId === settlement.toUser;
+  if (!isPayer && !isPayee) {
+    return { ok: false, code: "forbidden", reason: "Only the two people on this payment can change it." };
+  }
+
+  if (settlement.method !== "payment_app") {
+    return { ok: false, code: "conflict", reason: "This payment isn't confirmed by hand." };
+  }
+  if (settlement.status !== "awaiting_confirmation") {
+    return {
+      ok: false,
+      code: "conflict",
+      reason: ALREADY[settlement.status as SettlementStatus] ?? "This payment isn't waiting for confirmation.",
+    };
+  }
+
+  switch (action.type) {
+    case "confirm":
+      if (!isPayee) {
+        return { ok: false, code: "forbidden", reason: "Only the person being paid can confirm it arrived." };
+      }
+      return { ok: true, value: { status: "succeeded", declineReason: null } };
+    case "decline": {
+      if (!isPayee) {
+        return { ok: false, code: "forbidden", reason: "Only the person being paid can say it didn't arrive." };
+      }
+      const reason = (action.reason ?? "").trim();
+      if (Array.from(reason).length > DECLINE_REASON_MAX) {
+        return { ok: false, code: "invalid", reason: `Keep the reason to ${DECLINE_REASON_MAX} characters.` };
+      }
+      return { ok: true, value: { status: "declined", declineReason: reason || null } };
+    }
+    case "cancel":
+      if (!isPayer) {
+        return { ok: false, code: "forbidden", reason: "Only the person paying can cancel it." };
+      }
+      return { ok: true, value: { status: "canceled", declineReason: null } };
+  }
+}
+
+// The only moves a Stripe webhook may make. Stripe can deliver events late,
+// out of order and more than once, so anything not listed (a final status
+// going back to processing, or the same status again) is refused, and the
+// handler leaves the row as it is.
+const WEBHOOK_TRANSITIONS: ReadonlySet<string> = new Set([
+  "pending>processing",
+  "pending>succeeded",
+  "pending>failed",
+  "processing>succeeded",
+  "processing>failed",
+  // A returned ACH debit or a dispute, after the money had cleared.
+  "succeeded>reversed",
+]);
+
+export function canWebhookTransition(from: SettlementStatus, to: SettlementStatus): boolean {
+  return WEBHOOK_TRANSITIONS.has(`${from}>${to}`);
 }

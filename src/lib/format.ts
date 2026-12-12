@@ -44,3 +44,24 @@ export function parseMoneySum(input: string): number | null {
 export function countMoneyParts(input: string): number {
   return input.split(/[+\s]+/).filter((part) => part !== "").length;
 }
+
+/**
+ * The largest amount Squared accepts for an expense or a settlement, in
+ * cents: $999,999.99. The same limit the request schemas apply.
+ */
+export const MAX_AMOUNT_CENTS = 99_999_999;
+
+/**
+ * "12.50" from 1250: a bare decimal with no currency symbol, for the places
+ * that want a number rather than a display string (a payment link's amount,
+ * a bank app's amount field). Built with integer division so no float ever
+ * touches the value.
+ */
+export function centsToDecimal(cents: number): string {
+  if (!Number.isSafeInteger(cents) || cents < 0) {
+    throw new RangeError(`Not a non-negative whole number of cents: ${cents}`);
+  }
+  const dollars = Math.floor(cents / 100);
+  const remainder = String(cents % 100).padStart(2, "0");
+  return `${dollars}.${remainder}`;
+}

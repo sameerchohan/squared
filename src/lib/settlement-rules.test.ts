@@ -3,8 +3,11 @@ import { SETTLEMENT_STATUSES } from "@/db/schema";
 import {
   COUNTING_SETTLEMENT_STATUSES,
   RELEASED_SETTLEMENT_STATUSES,
+  canWebhookTransition,
   settlementCounts,
+  transitionSettlement,
   validateSettlement,
+  type ResolveAction,
 } from "./settlement-rules";
 
 // a is owed $10, b owes $6, c owes $4.
@@ -93,5 +96,149 @@ describe("settlement status classification", () => {
     expect(settlementCounts("declined")).toBe(false);
     expect(settlementCounts("canceled")).toBe(false);
     expect(settlementCounts("reversed")).toBe(false);
+  });
+});
+
+describe("transitionSettlement", () => {
+  const PAYER = "payer";
+  const PAYEE = "payee";
+  const awaiting = {
+    status: "awaiting_confirmation" as const,
+    method: "payment_app" as const,
+    fromUser: PAYER,
+    toUser: PAYEE,
+  };
+  const confirm: ResolveAction = { type: "confirm" };
+  const decline: ResolveAction = { type: "decline" };
+  const cancel: ResolveAction = { type: "cancel" };
+
+  describe("the allowed moves", () => {
+    it("lets the payee confirm", () => {
+      expect(transitionSettlement(awaiting, PAYEE, confirm)).toEqual({
+        ok: true,
+        value: { status: "succeeded", declineReason: null },
+      });
+    });
+
+    it("lets the payee decline, with no reason", () => {
+      expect(transitionSettlement(awaiting, PAYEE, decline)).toEqual({
+        ok: true,
+        value: { status: "declined", declineReason: null },
+      });
+    });
+
+    it("lets the payee decline with a reason, trimmed", () => {
+      expect(transitionSettlement(awaiting, PAYEE, { type: "decline", reason: "  Not in my Venmo yet " })).toEqual({
+        ok: true,
+        value: { status: "declined", declineReason: "Not in my Venmo yet" },
+      });
+    });
+
+    it("treats a blank reason as none", () => {
+      const result = transitionSettlement(awaiting, PAYEE, { type: "decline", reason: " \n " });
+      expect(result.ok && result.value.declineReason).toBeNull();
+    });
+
+    it("lets the payer cancel", () => {
+      expect(transitionSettlement(awaiting, PAYER, cancel)).toEqual({
+        ok: true,
+        value: { status: "canceled", declineReason: null },
+      });
+    });
+  });
+
+  describe("the wrong person", () => {
+    it("stops the payer confirming their own payment", () => {
+      expect(transitionSettlement(awaiting, PAYER, confirm)).toMatchObject({ ok: false, code: "forbidden" });
+    });
+
+    it("stops the payer declining", () => {
+      expect(transitionSettlement(awaiting, PAYER, decline)).toMatchObject({ ok: false, code: "forbidden" });
+    });
+
+    it("stops the payee canceling", () => {
+      expect(transitionSettlement(awaiting, PAYEE, cancel)).toMatchObject({ ok: false, code: "forbidden" });
+    });
+
+    it.each([confirm, decline, cancel])("stops anyone else doing %j", (action) => {
+      expect(transitionSettlement(awaiting, "bystander", action)).toMatchObject({ ok: false, code: "forbidden" });
+    });
+  });
+
+  describe("the wrong starting point", () => {
+    const others = SETTLEMENT_STATUSES.filter((s) => s !== "awaiting_confirmation");
+
+    it.each(others)("refuses every action on a %s settlement, from either party", (status) => {
+      for (const [actor, action] of [
+        [PAYEE, confirm],
+        [PAYEE, decline],
+        [PAYER, cancel],
+      ] as const) {
+        expect(transitionSettlement({ ...awaiting, status }, actor, action), `${actor} ${action.type}`).toMatchObject({
+          ok: false,
+          code: "conflict",
+        });
+      }
+    });
+
+    it("says plainly that a confirmed payment is already settled", () => {
+      const result = transitionSettlement({ ...awaiting, status: "succeeded" }, PAYEE, confirm);
+      expect(result).toEqual({ ok: false, code: "conflict", reason: "This payment was already confirmed." });
+    });
+
+    it.each(["stripe", "cash"] as const)("refuses a %s settlement, which nobody confirms by hand", (method) => {
+      expect(transitionSettlement({ ...awaiting, method }, PAYEE, confirm)).toMatchObject({ ok: false });
+    });
+  });
+
+  describe("decline reasons", () => {
+    it("accepts 200 characters, counting an emoji as one", () => {
+      expect(transitionSettlement(awaiting, PAYEE, { type: "decline", reason: "💸".repeat(200) }).ok).toBe(true);
+    });
+
+    it("refuses 201", () => {
+      expect(transitionSettlement(awaiting, PAYEE, { type: "decline", reason: "x".repeat(201) })).toMatchObject({
+        ok: false,
+        code: "invalid",
+      });
+    });
+
+    it("ignores a reason on anything but a decline", () => {
+      const result = transitionSettlement(awaiting, PAYEE, { type: "confirm", reason: "thanks" } as ResolveAction);
+      expect(result.ok && result.value.declineReason).toBeNull();
+    });
+  });
+});
+
+describe("canWebhookTransition", () => {
+  const allowed = new Set([
+    "pending>processing",
+    "pending>succeeded",
+    "pending>failed",
+    "processing>succeeded",
+    "processing>failed",
+    "succeeded>reversed",
+  ]);
+
+  // Every pair of statuses, so nothing outside the list can slip through.
+  it.each(SETTLEMENT_STATUSES.flatMap((from) => SETTLEMENT_STATUSES.map((to) => [from, to] as const)))(
+    "%s -> %s",
+    (from, to) => {
+      expect(canWebhookTransition(from, to)).toBe(allowed.has(`${from}>${to}`));
+    }
+  );
+
+  it("never moves a final settlement backwards, whatever arrives late", () => {
+    for (const to of ["pending", "processing"] as const) {
+      for (const from of ["succeeded", "failed", "reversed"] as const) {
+        expect(canWebhookTransition(from, to)).toBe(false);
+      }
+    }
+  });
+
+  it("treats a replayed event as nothing to do", () => {
+    for (const status of SETTLEMENT_STATUSES) {
+      expect(canWebhookTransition(status, status)).toBe(false);
+    }
   });
 });
