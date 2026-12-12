@@ -58,9 +58,15 @@ function stripeErrorResponse(error: unknown): Response | null {
 
 /** An error with an HTTP status, thrown from anywhere below a route handler. */
 export class ApiError extends Error {
+  /**
+   * `details` travels in the response body beside the message, for the few
+   * refusals a client can act on: a 409 for a payment that already exists
+   * carries that payment's id, so the page can show it instead.
+   */
   constructor(
     public readonly status: number,
-    message: string
+    message: string,
+    public readonly details?: Record<string, string | number | boolean | null>
   ) {
     super(message);
   }
@@ -79,7 +85,10 @@ export function apiHandler<Ctx>(handler: Handler<Ctx>): Handler<Ctx> {
       return await handler(req, ctx);
     } catch (error) {
       if (error instanceof ApiError) {
-        return Response.json({ error: error.message }, { status: error.status });
+        return Response.json(
+          { ...error.details, error: error.message },
+          { status: error.status }
+        );
       }
       if (error instanceof SplitError) {
         return Response.json({ error: error.message }, { status: 400 });

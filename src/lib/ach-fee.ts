@@ -22,15 +22,16 @@ export function stripeAchFee(totalCents: number): number {
  * The smallest charge that leaves the whole debt after Stripe's fee.
  *
  * total - fee(total) never goes down as total goes up (each extra cent adds
- * one cent and at most one cent of fee), so walking up from the debt finds
- * the smallest total that covers it. The fee is at most $5, so the walk is
- * at most about 500 steps.
+ * one cent and at most one cent of fee), so walking up finds the smallest
+ * total that covers the debt. The walk starts at debt + fee(debt), which is
+ * never past the answer: the answer is at least the debt, so its fee is at
+ * least fee(debt), and it must cover both. From there it's a step or two.
  */
 export function achGrossUp(debtCents: number): { totalCents: number; feeCents: number } {
   if (!Number.isSafeInteger(debtCents) || debtCents < 1 || debtCents > MAX_AMOUNT_CENTS) {
     throw new RangeError(`Not a payable debt: ${debtCents} cents`);
   }
-  let total = debtCents;
+  let total = debtCents + stripeAchFee(debtCents);
   while (total - stripeAchFee(total) < debtCents) total += 1;
   return { totalCents: total, feeCents: total - debtCents };
 }

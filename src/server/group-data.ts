@@ -19,9 +19,11 @@ import {
   groups,
   settlements,
   users,
+  type ManualSettlementMode,
 } from "@/db/schema";
 import { computeNetBalances, simplifyDebts } from "@/lib/balances";
 import { RELEASED_SETTLEMENT_STATUSES } from "@/lib/settlement-rules";
+import { effectiveOptions } from "@/lib/settlement-modes";
 import { ApiError } from "./errors";
 import { isScanConfigured } from "./receipt-scan";
 import { appEnv, stripePaymentsEnabled } from "./features";
@@ -133,6 +135,21 @@ export async function loadGroupsForUser(userId: string) {
       ),
   ]);
 
+  // Payments someone says they've sent the caller, still waiting for the
+  // caller to confirm: the badge on each group in the dashboard.
+  const awaitingRows = await db
+    .select({ groupId: settlements.groupId, count: sql<number>`count(*)::int` })
+    .from(settlements)
+    .where(
+      and(
+        inArray(settlements.groupId, groupIds),
+        eq(settlements.toUser, userId),
+        eq(settlements.status, "awaiting_confirmation")
+      )
+    )
+    .groupBy(settlements.groupId);
+  const awaitingByGroup = new Map(awaitingRows.map((r) => [r.groupId, r.count]));
+
   const netByGroup = new Map<string, number>();
   for (const groupId of groupIds) {
     const net = computeNetBalances(
@@ -148,7 +165,11 @@ export async function loadGroupsForUser(userId: string) {
   }
 
   return asJson(
-    rows.map((g) => ({ ...g, netCents: netByGroup.get(g.id) ?? 0 }))
+    rows.map((g) => ({
+      ...g,
+      netCents: netByGroup.get(g.id) ?? 0,
+      awaitingMyConfirmation: awaitingByGroup.get(g.id) ?? 0,
+    }))
   );
 }
 
@@ -162,6 +183,15 @@ export async function loadGroupDetail(groupId: string) {
         email: users.email,
         stripeOnboardingStatus: users.stripeOnboardingStatus,
         joinedAt: groupMembers.joinedAt,
+        // Which apps each member can be paid through, as yes/no only. Worked
+        // out in SQL so the handles themselves never leave the database
+        // here; they are sent only for a specific payment (the hand-off).
+        // Must agree with hasHandleFor in lib/payment-handles.ts.
+        availableApps: {
+          venmo: sql<boolean>`(${users.venmoUsername} IS NOT NULL OR ${users.phoneE164} ~ '^[+]1[0-9]{10}$')`,
+          cashapp: sql<boolean>`(${users.cashappCashtag} IS NOT NULL)`,
+          zelle: sql<boolean>`(${users.zelleContact} IS NOT NULL OR ${users.phoneE164} IS NOT NULL)`,
+        },
       })
       .from(groupMembers)
       .innerJoin(users, eq(users.id, groupMembers.userId))
@@ -171,7 +201,11 @@ export async function loadGroupDetail(groupId: string) {
   if (!group) {
     throw new ApiError(404, "Group not found");
   }
-  return asJson({ group, members });
+  const settlementOptions = effectiveOptions(
+    { manualMode: group.manualSettlementMode as ManualSettlementMode, achEnabled: group.achEnabled },
+    { stripeAvailable: stripePaymentsEnabled() }
+  );
+  return asJson({ group: { ...group, settlementOptions }, members });
 }
 
 export async function loadGuests(groupId: string) {
@@ -338,7 +372,12 @@ export async function loadSettlements(groupId: string) {
       toUser: settlements.toUser,
       amountCents: settlements.amountCents,
       method: settlements.method,
+      paymentApp: settlements.paymentApp,
+      stripePaymentMethodType: settlements.stripePaymentMethodType,
       status: settlements.status,
+      resolvedBy: settlements.resolvedBy,
+      resolvedAt: settlements.resolvedAt,
+      declineReason: settlements.declineReason,
       createdAt: settlements.createdAt,
     })
     .from(settlements)

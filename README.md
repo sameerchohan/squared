@@ -1,6 +1,6 @@
 # Squared
 
-Squared splits group expenses like Splitwise, but settling up moves real money. Members log shared expenses with equal, exact-amount, or percentage splits; the app nets everyone's position within a group and reduces the debts to the fewest transfers that clear them; then a member pays what they owe through Stripe Connect, and the funds land in the recipient's connected account. Money that moved somewhere the app cannot see, such as cash or a bank app, can be recorded instead, but the two are stored as different things and never conflated: a Stripe settlement is confirmed by a webhook, a recorded one is confirmed by the payer and says so wherever it appears.
+Squared splits group expenses like Splitwise and gets the debts actually settled. Members log shared expenses with equal, exact-amount, or percentage splits; the app nets everyone's position within a group and reduces the debts to the fewest transfers that clear them. Then each group settles up the way its creator chose: through **Venmo, Cash App or Zelle**, where Squared opens the app with the payment filled in and the person paid confirms it arrived; on **trust**, where the payer marks it paid; or, on the dev deployment only, by **ACH bank transfer through Stripe Connect** in test mode, confirmed by webhooks. Squared never moves real money itself: moving money between friends is money transmission, so real payments go through apps licensed to do it ([decision](docs/DECISIONS.md#real-settlements-hand-off-to-licensed-apps-stripe-stays-in-test-mode-on-dev)).
 
 **[Live demo →](https://squared.sameerchohan.com)**  ·  sign in as `priya@squared.demo` / `demo1234`
 
@@ -32,13 +32,14 @@ flowchart TB
     API --> DB
     API -->|create Checkout session<br/>destination charge| STRIPE
     STRIPE -->|redirect to pay| UI
-    STRIPE -->|account.updated<br/>checkout.session.*| HOOK
+    STRIPE -->|account.updated · checkout.session.*<br/>charge.dispute.created| HOOK
+    UI -.->|hand-off link| APPS{{Venmo · Cash App · Zelle}}
     HOOK --> DB
 ```
 
 The parts worth reviewing are deliberately framework-free. `src/lib/` holds the split arithmetic, the balance engine, the settlement rules, the Connect onboarding state machine, and the idempotency contract — all pure functions with no imports from Next.js, Drizzle, or Stripe. Route handlers do authentication, authorization, rate limiting, and persistence, then call into that core. It's testable without a server, and the logic that matters isn't entangled with the framework it happens to be deployed behind.
 
-**Data model.** Seven tables: `users`, `groups`, `group_members`, `expenses`, `expense_shares`, `settlements`, and `stripe_events`. Every amount is an integer count of cents — no float ever touches money. Enum-shaped columns and amount signs are enforced by `CHECK` constraints, and Stripe object ids carry `UNIQUE` constraints, so the database rejects a double-recorded charge even if the application logic above it fails.
+**Data model.** Nine tables: `users`, `groups`, `group_members`, `expenses`, `expense_shares`, `settlements`, `group_guests`, `expense_guest_shares` and `stripe_events`. A group's settle-up options are two columns, and a settlement's method, status, payment app and resolution are tied together by `CHECK` constraints, so a combination the app would misread can't be stored. Every amount is an integer count of cents — no float ever touches money. Enum-shaped columns and amount signs are enforced by `CHECK` constraints, and Stripe object ids carry `UNIQUE` constraints, so the database rejects a double-recorded charge even if the application logic above it fails.
 
 ---
 
@@ -144,12 +145,22 @@ node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 `--reset` deletes all app data first. Against anything other than a local database it refuses unless `PROD_DATABASE_HOST` is set and differs from the target, so a pasted production URL can't be wiped by accident (`--allow-production` overrides it on purpose).
 
 ```bash
-npm test                    # 379 Vitest cases, no database needed
+npm test                    # 447 Vitest cases, no database needed
 TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
-  npm run test:db           # 88 cases against real Postgres (wipes that database)
+  npm run test:db           # 195 cases against real Postgres (wipes that database)
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```
+
+**How settling up works.** Every method goes through the same advisory-locked validation, so none can settle a debt that isn't owed or overpay one that is.
+
+| Group option | Payer does | Counts as paid when | Where |
+|---|---|---|---|
+| Payment app | Opens Venmo or Cash App from Squared with the amount and note filled in, or copies the Zelle details, then sends it there | The payee taps **Got it** (until then it's `awaiting_confirmation`, which holds the debt; **Didn't get it** or a cancel gives it back) | Dev and prod |
+| Trust | Pays however they like, taps **I paid** | Immediately | Dev and prod |
+| Bank transfer (ACH) | Stripe Checkout, US bank account only, debt + fee (0.8%, max $5) | `checkout.session.async_payment_succeeded`, up to ~4 business days later | Dev only, test mode |
+
+A group offers one or two of these, never Trust together with Payment app. On dev, Stripe sends these webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.dispute.created` to the platform endpoint, and `account.updated` to the Connect endpoint. Every status change a webhook makes goes through one allow-list, so a late or replayed event can never move a payment backwards.
 
 Stripe is off locally unless `.env` sets `STRIPE_PAYMENTS_ENABLED=true` and a test key (`sk_test_…`; a live key is refused). Then run a webhook forwarder:
 
@@ -206,7 +217,7 @@ That exercise found six failures a clean plan had never surfaced — a certifica
 Two documents cover the parts a README shouldn't carry:
 
 - **[Decision record](docs/DECISIONS.md)** — why the project is built this way, including the options rejected: destination charges over direct charges, Express over Custom accounts, stable Stripe v1 over the v2 preview, greedy debt simplification and where it stops being optimal, and the NAT gateway as a cost/topology trade rather than a default.
-- **[Engineering log](docs/ENGINEERING-LOG.md)** — thirty-nine bugs, how each was diagnosed, and what it changed. Several were only findable by running against real Postgres, real AWS, and real Stripe; all of them would have passed a code review. The last seven come from the day this infrastructure was first actually applied.
+- **[Engineering log](docs/ENGINEERING-LOG.md)** — forty bugs, how each was diagnosed, and what it changed. Several were only findable by running against real Postgres, real AWS, and real Stripe; all of them would have passed a code review. The last seven come from the day this infrastructure was first actually applied.
 
 ---
 

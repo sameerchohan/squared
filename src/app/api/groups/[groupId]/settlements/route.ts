@@ -1,37 +1,83 @@
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { expenses, expenseShares, settlements, users } from "@/db/schema";
-import { computeNetBalances } from "@/lib/balances";
+import { settlements, users, type PaymentApp } from "@/db/schema";
+import { achGrossUp } from "@/lib/ach-fee";
+import { MAX_AMOUNT_CENTS } from "@/lib/format";
+import { APP_NAMES, hasHandleFor } from "@/lib/payment-handles";
+import { buildHandoffOptions } from "@/lib/payment-links";
+import { canUse } from "@/lib/settlement-modes";
 import { validateSettlement } from "@/lib/settlement-rules";
 import { requireUserId } from "@/server/auth";
 import { requireGroupMember } from "@/server/authz";
-import { apiHandler, ApiError } from "@/server/errors";
-import { loadSettlements, settlementCountsFilter } from "@/server/group-data";
-import { enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/server/config";
+import { apiHandler, ApiError, isUniqueViolation } from "@/server/errors";
 import { stripePaymentsEnabled } from "@/server/features";
+import { loadSettlements } from "@/server/group-data";
+import { groupNetBalances } from "@/server/group-integrity";
+import { loadGroupSettings, OPTION_FOR_METHOD, OPTION_LABEL } from "@/server/group-settings";
+import { enforceRateLimit } from "@/server/rate-limit";
+import { notifyPaymentClaim } from "@/server/settlement-notify";
 import { getStripe } from "@/server/stripe";
 
-const createSettlementSchema = z.object({
-  toUser: z.uuid(),
-  amountCents: z.number().int().positive().max(99_999_999),
-  // "cash" records a payment that already happened somewhere Squared cannot
-  // observe: Venmo, a bank transfer, notes across a table. It is recorded on
-  // the payer's word, which is why it is only offered between people who
-  // already share a group.
-  method: z.enum(["stripe", "cash"]).default("stripe"),
-});
+const createSettlementSchema = z
+  .object({
+    toUser: z.uuid(),
+    amountCents: z.number().int().positive().max(MAX_AMOUNT_CENTS),
+    // How the money moves, and so who vouches for it:
+    //  - "stripe": an ACH bank transfer through Stripe (dev only); the
+    //    webhook confirms it. The default, so an older client that sends no
+    //    method keeps meaning what it always meant.
+    //  - "cash": the group's Trust mode; recorded paid on the payer's word.
+    //  - "payment_app": handed off to Venmo, Cash App or Zelle; counts once
+    //    the payee confirms it arrived.
+    method: z.enum(["stripe", "cash", "payment_app"]).default("stripe"),
+    paymentApp: z.enum(["venmo", "cashapp", "zelle"]).optional(),
+  })
+  .refine((b) => (b.method === "payment_app") === (b.paymentApp !== undefined), {
+    message: "Say which app the payment goes through, and only for a payment-app payment.",
+    path: ["paymentApp"],
+  });
+
+/** An open payment-app claim this payer already has with this payee. */
+async function openClaim(groupId: string, fromUser: string, toUser: string) {
+  const [open] = await db
+    .select({ id: settlements.id, name: users.name })
+    .from(settlements)
+    .innerJoin(users, eq(users.id, settlements.toUser))
+    .where(
+      and(
+        eq(settlements.groupId, groupId),
+        eq(settlements.fromUser, fromUser),
+        eq(settlements.toUser, toUser),
+        eq(settlements.status, "awaiting_confirmation")
+      )
+    )
+    .limit(1);
+  return open ?? null;
+}
+
+function alreadyOpen(name: string, settlementId: string) {
+  return new ApiError(
+    409,
+    `You already have a payment to ${name} waiting for them to confirm. Finish or cancel that one first.`,
+    { settlementId }
+  );
+}
 
 /**
- * Starts a settlement: validates it against balances recomputed inside a
- * transaction, then either opens a Stripe Checkout session that routes funds
- * to the recipient's connected account (destination charge), or, for method
- * "cash", records the transfer as already succeeded.
+ * Starts a settlement. Every method goes through the same steps inside one
+ * transaction, serialized per group by an advisory lock: the group has to
+ * allow the method, and the amount is validated against balances recomputed
+ * right there, so two concurrent requests can't each validate against the
+ * same balance and together overpay a debt. Then:
  *
- * Both paths share the same balance validation, so neither can settle a debt
- * that isn't owed or overpay one that is. They differ only in who confirms
- * the money moved: for Stripe that is the webhook, for cash it is the payer.
+ *  - cash: recorded succeeded. Nothing else happens.
+ *  - payment_app: recorded awaiting_confirmation, which holds the debt; the
+ *    response carries the hand-off (the link or the details to copy) and the
+ *    payee is emailed after the response.
+ *  - stripe: recorded pending with the fee the payer pays on top, and a
+ *    Checkout session is opened after commit.
  */
 export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/settlements">) => {
@@ -40,124 +86,149 @@ export const POST = apiHandler(
     await requireGroupMember(userId, groupId);
     enforceRateLimit(`settle:${userId}`, 10, 60_000);
 
-    const { toUser, amountCents, method } = createSettlementSchema.parse(
-      await req.json()
-    );
+    const body = createSettlementSchema.parse(await req.json());
+    const { toUser, amountCents, method } = body;
+    const paymentApp = body.paymentApp as PaymentApp | undefined;
+    const stripeAvailable = stripePaymentsEnabled();
 
     // Checked before the transaction so a prod request never takes the
     // group's lock for a payment that can't be made. getStripe() refuses
     // too, but only after the settlement row would have been inserted.
-    if (method === "stripe" && !stripePaymentsEnabled()) {
-      throw new ApiError(409, "Bank transfers aren't available here. Mark the payment as paid instead.");
+    if (method === "stripe" && !stripeAvailable) {
+      throw new ApiError(409, "Bank transfers aren't available here.");
     }
 
-    // Everything that decides whether this settlement is allowed happens
-    // inside one transaction, serialized per group by an advisory lock, so
-    // two concurrent requests can't each validate against the same balance
-    // and together overpay a debt.
-    const settlement = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtext(${groupId}))`
-      );
+    let settlement;
+    try {
+      settlement = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${groupId}))`);
 
-      const [recipient] = await tx
-        .select({
-          id: users.id,
-          name: users.name,
-          stripeAccountId: users.stripeAccountId,
-          stripeOnboardingStatus: users.stripeOnboardingStatus,
-        })
-        .from(users)
-        .where(eq(users.id, toUser))
-        .limit(1);
-      if (!recipient) {
-        throw new ApiError(404, "That member doesn't exist");
+        // The group's current settings decide what can be started now. A
+        // payment already in flight isn't affected by a later change.
+        const group = await loadGroupSettings(tx, groupId);
+        const option = OPTION_FOR_METHOD[method];
+        if (!canUse(group.settings, option, { stripeAvailable })) {
+          throw new ApiError(
+            409,
+            group.createdBy === userId
+              ? `This group doesn't use ${OPTION_LABEL[option]}. You can change that in group settings.`
+              : `This group doesn't use ${OPTION_LABEL[option]}. Ask ${group.ownerName} to change it in group settings.`
+          );
+        }
+
+        const [recipient] = await tx
+          .select({
+            id: users.id,
+            name: users.name,
+            stripeAccountId: users.stripeAccountId,
+            stripeOnboardingStatus: users.stripeOnboardingStatus,
+            venmoUsername: users.venmoUsername,
+            cashappCashtag: users.cashappCashtag,
+            phoneE164: users.phoneE164,
+            zelleContact: users.zelleContact,
+            preferredPaymentApp: users.preferredPaymentApp,
+          })
+          .from(users)
+          .where(eq(users.id, toUser))
+          .limit(1);
+        if (!recipient) {
+          throw new ApiError(404, "That member doesn't exist");
+        }
+        await requireGroupMember(recipient.id, groupId);
+
+        // Whether the debt exists is asked before whether it can be paid
+        // this way, so a request that isn't owed gets that answer rather than
+        // a confusing message about the recipient's setup.
+        const net = await groupNetBalances(groupId, tx);
+        const check = validateSettlement(net, userId, toUser, amountCents);
+        if (!check.ok) {
+          throw new ApiError(400, check.reason);
+        }
+
+        let feeCents: number | null = null;
+        if (method === "stripe") {
+          // Hard gate: funds may only be routed to a fully enabled account.
+          if (recipient.stripeOnboardingStatus !== "active" || !recipient.stripeAccountId) {
+            throw new ApiError(
+              409,
+              `${recipient.name} hasn't finished setting up bank transfers yet, so they can't receive one.`
+            );
+          }
+          feeCents = achGrossUp(amountCents).feeCents;
+        }
+
+        if (method === "payment_app" && paymentApp) {
+          if (!hasHandleFor(recipient, paymentApp)) {
+            throw new ApiError(409, `${recipient.name} hasn't added ${APP_NAMES[paymentApp]} yet.`);
+          }
+          // One open claim per payer and payee. The unique index enforces it
+          // too; asking first gives the payer the open one's id to go back to.
+          const open = await tx
+            .select({ id: settlements.id })
+            .from(settlements)
+            .where(
+              and(
+                eq(settlements.groupId, groupId),
+                eq(settlements.fromUser, userId),
+                eq(settlements.toUser, toUser),
+                eq(settlements.status, "awaiting_confirmation")
+              )
+            )
+            .limit(1);
+          if (open[0]) throw alreadyOpen(recipient.name, open[0].id);
+        }
+
+        const [created] = await tx
+          .insert(settlements)
+          .values({
+            groupId,
+            fromUser: userId,
+            toUser,
+            amountCents,
+            method,
+            paymentApp: paymentApp ?? null,
+            feeCents,
+            // Trust has already happened by the time it's recorded. A
+            // payment-app payment waits for its payee; Stripe for its webhook.
+            status:
+              method === "cash"
+                ? "succeeded"
+                : method === "payment_app"
+                  ? "awaiting_confirmation"
+                  : "pending",
+          })
+          .returning();
+
+        return { ...created, recipient, groupName: group.name };
+      });
+    } catch (error) {
+      // The index caught a claim the check above didn't see, from a writer
+      // that didn't take the lock. Same answer as the check gives.
+      if (method === "payment_app" && isUniqueViolation(error)) {
+        const open = await openClaim(groupId, userId, toUser);
+        if (open) throw alreadyOpen(open.name, open.id);
       }
-      await requireGroupMember(recipient.id, groupId);
+      throw error;
+    }
 
-      const shareRows = await tx
-        .select({
-          paidBy: expenses.paidBy,
-          userId: expenseShares.userId,
-          owedCents: expenseShares.owedCents,
-        })
-        .from(expenseShares)
-        .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
-        .where(eq(expenses.groupId, groupId));
-
-      const settlementRows = await tx
-        .select({
-          fromUser: settlements.fromUser,
-          toUser: settlements.toUser,
-          amountCents: settlements.amountCents,
-        })
-        .from(settlements)
-        .where(
-          and(
-            eq(settlements.groupId, groupId),
-            settlementCountsFilter()
-          )
-        );
-
-      const net = computeNetBalances(
-        shareRows.map((row) => ({
-          paidBy: row.paidBy,
-          shares: [{ userId: row.userId, owedCents: row.owedCents }],
-        })),
-        settlementRows
-      );
-
-      // Whether the debt exists is asked before whether it can be paid, so a
-      // request that isn't owed gets that answer rather than a confusing
-      // message about the recipient's payment setup.
-      const check = validateSettlement(net, userId, toUser, amountCents);
-      if (!check.ok) {
-        throw new ApiError(400, check.reason);
-      }
-
-      // Hard gate: funds may only be routed to a fully enabled account.
-      // Cash settlements move no money through Stripe, so the recipient's
-      // Connect status is irrelevant to them.
-      if (
-        method === "stripe" &&
-        (recipient.stripeOnboardingStatus !== "active" ||
-          !recipient.stripeAccountId)
-      ) {
-        throw new ApiError(
-          409,
-          `${recipient.name} hasn't finished setting up payments yet, so they can't receive money.`
-        );
-      }
-
-      const [created] = await tx
-        .insert(settlements)
-        .values({
-          groupId,
-          fromUser: userId,
-          toUser,
-          amountCents,
-          method,
-          // A cash settlement has already happened by the time it is
-          // recorded; there is no later event that would promote it.
-          status: method === "cash" ? "succeeded" : "pending",
-        })
-        .returning();
-
-      return { ...created, recipient };
-    });
-
-    // Cash is done at commit: the balances both people see already account
-    // for it, and there is no third party to call.
     if (method === "cash") {
-      return Response.json(
-        { settlementId: settlement.id, checkoutUrl: null },
-        { status: 201 }
-      );
+      return Response.json({ settlementId: settlement.id, checkoutUrl: null }, { status: 201 });
+    }
+
+    if (method === "payment_app" && paymentApp) {
+      const handoff = buildHandoffOptions({
+        recipient: settlement.recipient,
+        amountCents,
+        groupName: settlement.groupName,
+      }).find((option) => option.app === paymentApp);
+      notifyPaymentClaim(settlement.id);
+      return Response.json({ settlementId: settlement.id, handoff: handoff ?? null }, { status: 201 });
     }
 
     // Stripe is called outside the transaction: holding a DB transaction open
     // across a network call would pin the advisory lock to a third party's
     // latency.
+    const feeCents = settlement.feeCents ?? 0;
     let checkoutUrl: string;
     try {
       const session = await getStripe().checkout.sessions.create(
@@ -168,6 +239,12 @@ export const POST = apiHandler(
           expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
           client_reference_id: settlement.id,
           metadata: { settlementId: settlement.id, groupId },
+          // US bank account (ACH) only. Card payments are no longer offered;
+          // old card settlements stay in history as they were.
+          payment_method_types: ["us_bank_account"],
+          payment_method_options: {
+            us_bank_account: { verification_method: "automatic" },
+          },
           line_items: [
             {
               quantity: 1,
@@ -177,17 +254,22 @@ export const POST = apiHandler(
                 product_data: { name: `Settle up with ${settlement.recipient.name}` },
               },
             },
+            {
+              quantity: 1,
+              price_data: {
+                currency: "usd",
+                unit_amount: feeCents,
+                product_data: { name: "Bank transfer fee" },
+              },
+            },
           ],
           payment_intent_data: {
-            // Destination charge: Squared takes the payment, Stripe routes
-            // the funds to the recipient's connected account.
-            //
-            // No application_fee_amount is set, so the recipient receives the
-            // full amount and the platform absorbs Stripe's processing fee
-            // (~2.9% + 30¢). That is deliberate for a portfolio demo. Running
-            // this for real needs one of: an application fee covering the
-            // processing cost, a surcharge added to what the payer owes, or
-            // `on_behalf_of` so the connected account bears the fee.
+            // Destination charge: Squared takes the payment and Stripe routes
+            // it to the recipient's connected account, minus the application
+            // fee. The payer is charged debt + fee, and the fee is exactly
+            // what Stripe takes from that total (lib/ach-fee.ts), so the
+            // recipient receives the whole debt and the platform nets zero.
+            application_fee_amount: feeCents,
             transfer_data: { destination: settlement.recipient.stripeAccountId! },
           },
           success_url: `${appUrl()}/groups/${groupId}?settled=1`,
@@ -213,10 +295,7 @@ export const POST = apiHandler(
       throw error;
     }
 
-    return Response.json(
-      { settlementId: settlement.id, checkoutUrl },
-      { status: 201 }
-    );
+    return Response.json({ settlementId: settlement.id, checkoutUrl, feeCents }, { status: 201 });
   }
 );
 

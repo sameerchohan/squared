@@ -65,6 +65,11 @@ Dev uses the same test-mode account as prod rather than its own sandbox. Every e
 ### `sk_live_` is refused in code, everywhere
 `getStripe()` throws on a key starting `sk_live_` or `rk_live_`, in every environment, not just dev. The rule above is a policy, and a policy kept only in a checklist fails the first time someone pastes the wrong key into the right field. In code it can't be skipped, and a unit test keeps it there.
 
+### Disputes and returns reverse a settlement; on dev the platform absorbs the loss
+An ACH debit can be returned, and any payment disputed, after Stripe has reported it succeeded. `charge.dispute.created` moves the settlement to `reversed`, a released status, so the debt reappears in the group's balances and the payer owes it again. The warning logged carries the settlement id and nothing else.
+
+By then the money has already been transferred to the recipient, and Stripe debits the dispute from the platform's balance. On dev, in test mode, the platform simply absorbs that. A real product would hold a reserve against returns, and on a lost dispute call `transfers.createReversal` to pull the amount back from the recipient's connected account, at the cost of their balance going negative if they had already paid it out.
+
 ### Destination charges, not direct charges
 The payer's PaymentIntent is created on the platform account with `transfer_data.destination` routing funds to the recipient's connected account. The platform is merchant of record: it appears on receipts and owns refunds and disputes.
 
