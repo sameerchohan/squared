@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideMigration, normalizeHost } from "./deploy-target.mjs";
+import { checkResetTarget, decideMigration, normalizeHost } from "./deploy-target.mjs";
 
 const PROD = "postgresql://u:p@ep-frosty-star-pooler.c-11.us-east-1.aws.neon.tech/db";
 const PROD_DIRECT = "postgresql://u:p@ep-frosty-star.c-11.us-east-1.aws.neon.tech/db";
@@ -94,5 +94,40 @@ describe("decideMigration", () => {
 describe("normalizeHost", () => {
   it("treats Neon's pooled and direct hosts as one endpoint", () => {
     expect(normalizeHost("EP-A-pooler.c-1.neon.tech")).toBe(normalizeHost("ep-a.c-1.neon.tech"));
+  });
+});
+
+describe("checkResetTarget", () => {
+  const env = { PROD_DATABASE_HOST: PROD_HOST };
+
+  it("always allows a local database", () => {
+    for (const url of [
+      "postgresql://squared:squared@localhost:5432/squared",
+      "postgresql://u@127.0.0.1/db",
+      "postgresql://u@postgres:5432/db",
+    ]) {
+      expect(checkResetTarget(url, {})).toEqual({ ok: true });
+    }
+  });
+
+  it("allows a remote database shown not to be production", () => {
+    expect(checkResetTarget(DEV, env)).toEqual({ ok: true });
+  });
+
+  it("refuses production, pooled or direct", () => {
+    expect(checkResetTarget(PROD, env).ok).toBe(false);
+    expect(checkResetTarget(PROD_DIRECT, env).ok).toBe(false);
+  });
+
+  it("refuses a remote database when production's host isn't known", () => {
+    expect(checkResetTarget(DEV, {}).ok).toBe(false);
+  });
+
+  it("allows production only with the explicit flag", () => {
+    expect(checkResetTarget(PROD, env, { allowProduction: true })).toEqual({ ok: true });
+  });
+
+  it("refuses an unparseable URL", () => {
+    expect(checkResetTarget("nope", env).ok).toBe(false);
   });
 });

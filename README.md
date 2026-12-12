@@ -141,8 +141,10 @@ exact, and percentage splits, plus settlement history:
 node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 ```
 
+`--reset` deletes all app data first. Against anything other than a local database it refuses unless `PROD_DATABASE_HOST` is set and differs from the target, so a pasted production URL can't be wiped by accident (`--allow-production` overrides it on purpose).
+
 ```bash
-npm test                    # 186 Vitest cases
+npm test                    # 198 Vitest cases
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```

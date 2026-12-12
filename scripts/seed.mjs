@@ -5,6 +5,11 @@
 //   node scripts/seed.mjs            add to whatever is already there
 //   node scripts/seed.mjs --reset    wipe app data first
 //
+// --reset deletes every user, group and settlement, so against anything but a
+// local database it needs PROD_DATABASE_HOST set to prove the target isn't
+// production, or --allow-production to wipe production on purpose (see
+// checkResetTarget in deploy-target.mjs).
+//
 // --reset carries Stripe Connect state across the wipe, keyed by email. A
 // settlement can only be sent to a recipient whose account is active, and
 // redoing Stripe's hosted onboarding by hand for five people is slow even
@@ -15,11 +20,23 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import { hash } from "bcryptjs";
+import { checkResetTarget } from "./deploy-target.mjs";
 
 const { DATABASE_URL } = process.env;
 if (!DATABASE_URL) {
   console.error("DATABASE_URL is not set");
   process.exit(1);
+}
+
+// Checked before a connection is even opened.
+if (process.argv.includes("--reset")) {
+  const verdict = checkResetTarget(DATABASE_URL, process.env, {
+    allowProduction: process.argv.includes("--allow-production"),
+  });
+  if (!verdict.ok) {
+    console.error(`[seed] refusing to reset: ${verdict.reason}`);
+    process.exit(1);
+  }
 }
 
 const pool = new pg.Pool({
