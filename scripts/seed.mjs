@@ -102,7 +102,9 @@ const GROUPS = [
     settlements: [
       { from: "tom", to: "daniel", cents: 40_000, status: "succeeded", days: 9 },
       { from: "priya", to: "maya", cents: 25_000, status: "succeeded", days: 7 },
-      { from: "sofia", to: "daniel", cents: 15_000, status: "processing", days: 1 },
+      // Paid, not processing: prod has no bank transfers, so nothing would
+      // ever move a seeded "processing" one on (engineering log 42).
+      { from: "sofia", to: "daniel", cents: 15_000, status: "succeeded", days: 1 },
     ],
   },
   {

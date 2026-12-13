@@ -555,3 +555,15 @@ The same check showed one thing working that wasn't expected to need the lock: t
 **Fix.** `Dialog` keeps the latest `onClose` in a ref and reads it when Escape is pressed, so the effect depends only on whether the dialog is open. A dialog regression test types through a re-rendering parent; it fails on the old `Dialog` and passes on the new one. The end-to-end tests now type amounts one key at a time, and they too fail with the old `Dialog` on both phone and desktop.
 
 **Lesson.** An effect that manages focus must not depend on a callback prop. And a test that sets a field's value in one go isn't testing typing.
+
+---
+
+## 42. A seeded payment that could never finish
+
+**Symptom.** Before releasing settlement modes to prod, the release checklist queried prod for Stripe settlements still `pending` or `processing`, because prod's Stripe is switched off in this release and nothing would move them afterwards. It found one: $150 from Sofia to Daniel in "Lisbon, October", processing since 28 August.
+
+**Diagnosis.** It had no Checkout session and no payment intent, so it had never touched Stripe. `scripts/seed.mjs` creates it on purpose, so the demo shows a payment in every state. While prod could take bank transfers that was only cosmetic. Once it can't, the row would read "Bank transfer · Processing" forever, keep $150 of the debt reserved, and stop that group from ever being archived or deleted, which needs nothing in flight.
+
+**Fix.** With Sameer's approval, that one row was marked `succeeded` on prod, guarded by its id, method, status and missing session so it couldn't touch anything else; the query then showed none left. The seed now creates it as paid.
+
+**Lesson.** Seed data is part of the product's state. When a feature is switched off, check that nothing seeded still depends on it.
