@@ -57,6 +57,13 @@
       "when": 1797183069176,
       "tag": "0007_payment_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797183617946,
+      "tag": "0008_archive_delete_groups",
+      "breakpoints": true
     }
   ]
 }

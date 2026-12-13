@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db, type DbTransaction } from "@/db";
 import { groups, users, type ManualSettlementMode, type SettlementMethod } from "@/db/schema";
@@ -39,10 +39,11 @@ export async function loadGroupSettings(executor: typeof db | DbTransaction, gro
       ownerName: users.name,
       manualMode: groups.manualSettlementMode,
       achEnabled: groups.achEnabled,
+      archivedAt: groups.archivedAt,
     })
     .from(groups)
     .innerJoin(users, eq(users.id, groups.createdBy))
-    .where(eq(groups.id, groupId))
+    .where(and(eq(groups.id, groupId), isNull(groups.deletedAt)))
     .limit(1);
   if (!row) throw new ApiError(404, "Group not found");
   return {

@@ -9,7 +9,7 @@ import { buildHandoffOptions } from "@/lib/payment-links";
 import { canUse } from "@/lib/settlement-modes";
 import { validateSettlement } from "@/lib/settlement-rules";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireGroupMember, requireWritableGroupMember } from "@/server/authz";
 import { appUrl } from "@/server/config";
 import { apiHandler, ApiError, isUniqueViolation } from "@/server/errors";
 import { stripePaymentsEnabled } from "@/server/features";
@@ -83,7 +83,7 @@ export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/settlements">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
     enforceRateLimit(`settle:${userId}`, 10, 60_000);
 
     const body = createSettlementSchema.parse(await req.json());
@@ -106,6 +106,11 @@ export const POST = apiHandler(
         // The group's current settings decide what can be started now. A
         // payment already in flight isn't affected by a later change.
         const group = await loadGroupSettings(tx, groupId);
+        // Checked again under the lock: archiving takes the same lock, so a
+        // group archived after the check at the top can't take a payment.
+        if (group.archivedAt) {
+          throw new ApiError(409, "This group is archived, so it's read-only. Its creator can restore it to make changes.");
+        }
         const option = OPTION_FOR_METHOD[method];
         if (!canUse(group.settings, option, { stripeAvailable })) {
           throw new ApiError(

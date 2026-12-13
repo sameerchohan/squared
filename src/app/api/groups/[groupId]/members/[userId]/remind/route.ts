@@ -5,7 +5,7 @@ import { hasHandleFor } from "@/lib/payment-handles";
 import { canUse } from "@/lib/settlement-modes";
 import { validateSettlement } from "@/lib/settlement-rules";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireGroupMember, requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { stripePaymentsEnabled } from "@/server/features";
 import { groupNetBalances } from "@/server/group-integrity";
@@ -23,7 +23,7 @@ export const POST = apiHandler(
   async (_req, ctx: RouteContext<"/api/groups/[groupId]/members/[userId]/remind">) => {
     const userId = await requireUserId();
     const { groupId, userId: toUser } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
     enforceRateLimit(`remind:${userId}`, 10, 60_000);
 
     const group = await loadGroupSettings(db, groupId);

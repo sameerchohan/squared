@@ -50,7 +50,13 @@ import type { Features, GroupOverview } from "@/server/group-data";
 
 type Me = { id: string; name: string; email: string };
 type Member = SettleMember & { email: string };
-type Group = { id: string; name: string; createdBy: string; settlementOptions: SettlementOption[] };
+type Group = {
+  id: string;
+  name: string;
+  createdBy: string;
+  settlementOptions: SettlementOption[];
+  archivedAt: string | null;
+};
 type Guest = {
   id: string;
   name: string;
@@ -251,12 +257,22 @@ export function GroupView({
                 {group.name}
               </h1>
               {group.createdBy === me.id && (
-                <div className="mt-3">
-                  <SettleOptionsButton
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {!group.archivedAt && (
+                    <SettleOptionsButton
+                      groupId={groupId}
+                      current={group.settlementOptions}
+                      stripeAvailable={features.stripePayments}
+                      onSaved={reload}
+                    />
+                  )}
+                  <LifecycleButton
                     groupId={groupId}
-                    current={group.settlementOptions}
-                    stripeAvailable={features.stripePayments}
-                    onSaved={reload}
+                    groupName={group.name}
+                    archived={group.archivedAt !== null}
+                    blocker={closeBlocker(balances.balances, settlements, me.id)}
+                    onArchived={reload}
+                    onDeleted={() => router.push(`/?deleted=${encodeURIComponent(group.name)}`)}
                   />
                 </div>
               )}
@@ -313,6 +329,16 @@ export function GroupView({
             silently widens the whole page past the viewport on a phone. */}
         <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex min-w-0 flex-col gap-6">
+            {group.archivedAt && (
+              <ArchivedBanner
+                groupId={groupId}
+                archivedAt={group.archivedAt}
+                isCreator={group.createdBy === me.id}
+                onRestored={reload}
+              />
+            )}
+            {!group.archivedAt && (
+            <>
             <PendingConfirmations
               groupId={groupId}
               settlements={settlements}
@@ -335,6 +361,9 @@ export function GroupView({
               nameOf={nameOf}
               onChanged={reload}
             />
+            </>
+            )}
+            {!group.archivedAt && (
             <AddExpenseCard
               groupId={groupId}
               members={members}
@@ -343,7 +372,9 @@ export function GroupView({
               onChanged={reload}
               onScanReceipt={scanEnabled ? scanReceipt : undefined}
             />
+            )}
             <ExpenseList
+              readOnly={group.archivedAt !== null}
               groupId={groupId}
               expenses={expenses}
               members={members}
@@ -360,6 +391,7 @@ export function GroupView({
           <div className="flex min-w-0 flex-col gap-6">
             <BalancesCard balances={balances} meId={me.id} />
             <MembersCard
+              readOnly={group.archivedAt !== null}
               groupId={groupId}
               stripePayments={features.stripePayments}
               members={members}
@@ -369,6 +401,7 @@ export function GroupView({
               onLeft={() => router.push("/")}
             />
             <GuestsCard
+              readOnly={group.archivedAt !== null}
               groupId={groupId}
               guests={guests}
               members={members}
@@ -452,6 +485,7 @@ const SPLIT_LABEL: Record<string, string> = {
 };
 
 function ExpenseList({
+  readOnly = false,
   groupId,
   expenses,
   members,
@@ -462,6 +496,7 @@ function ExpenseList({
   createdBy,
   onChanged,
 }: {
+  readOnly?: boolean;
   groupId: string;
   expenses: Expense[];
   members: Member[];
@@ -518,7 +553,7 @@ function ExpenseList({
               const mine = expense.paidBy === meId;
               // Same rule the API enforces, so a row never offers an action
               // the server would refuse.
-              const canModify = canModifyExpense({
+              const canModify = !readOnly && canModifyExpense({
                 actorId: meId,
                 expensePaidBy: expense.paidBy,
                 groupCreatedBy: createdBy,
@@ -764,6 +799,7 @@ function SettlementHistory({
 }
 
 function MembersCard({
+  readOnly = false,
   groupId,
   stripePayments,
   members,
@@ -772,6 +808,7 @@ function MembersCard({
   onChanged,
   onLeft,
 }: {
+  readOnly?: boolean;
   groupId: string;
   stripePayments: boolean;
   members: Member[];
@@ -851,7 +888,7 @@ function MembersCard({
           {members.map((m) => {
             const self = m.id === meId;
             // You can always leave; only the owner can remove someone else.
-            const canRemove = self || isOwner;
+            const canRemove = !readOnly && (self || isOwner);
             return (
               <li key={m.id} className="group/member flex items-center gap-3 px-5 py-3">
                 <Avatar name={m.name} />
@@ -901,6 +938,7 @@ function MembersCard({
           })}
         </ul>
 
+        {!readOnly && (
         <form onSubmit={addMember} noValidate className="flex flex-col gap-3 border-t border-[var(--border)] p-5">
           {formError && <Alert>{formError}</Alert>}
           <Field label="Add a member" error={fieldError} hint="They need a Squared account.">
@@ -925,6 +963,7 @@ function MembersCard({
             Add member
           </Button>
         </form>
+        )}
       </CollapsibleCard>
 
       <ConfirmDialog
@@ -955,12 +994,14 @@ function MembersCard({
  * covers them, which is why every guest must name a sponsor.
  */
 function GuestsCard({
+  readOnly = false,
   groupId,
   guests,
   members,
   meId,
   onChanged,
 }: {
+  readOnly?: boolean;
   groupId: string;
   guests: Guest[];
   members: Member[];
@@ -1049,18 +1090,21 @@ function GuestsCard({
                   {g.sponsorUserId === meId ? "you" : g.sponsorName}
                 </p>
               </div>
-              <IconButton
-                label={`Remove ${g.name}`}
-                onClick={() => setRemoving(g)}
-                className="hover:text-[var(--negative)]"
-              >
-                <TrashIcon className="h-4 w-4" />
-              </IconButton>
+              {!readOnly && (
+                <IconButton
+                  label={`Remove ${g.name}`}
+                  onClick={() => setRemoving(g)}
+                  className="hover:text-[var(--negative)]"
+                >
+                  <TrashIcon className="h-4 w-4" />
+                </IconButton>
+              )}
             </li>
           ))}
         </ul>
       )}
 
+      {!readOnly && (
       <form
         onSubmit={addGuest}
         noValidate
@@ -1102,6 +1146,7 @@ function GuestsCard({
           Add guest
         </Button>
       </form>
+      )}
 
       <ConfirmDialog
         open={removing !== null}
@@ -1301,5 +1346,185 @@ function SettleOptionsButton({
         </div>
       </Dialog>
     </>
+  );
+}
+
+/**
+ * Why the group can't be archived or deleted yet, worked out from what the
+ * page already shows, so the dialog can say so before anyone clicks. The
+ * server checks again under the group's lock; this is only for the message.
+ */
+function closeBlocker(
+  balances: { userId: string; netCents: number }[],
+  settlements: { status: string }[],
+  meId: string
+): string | null {
+  if (settlements.some((s) => ["pending", "processing", "awaiting_confirmation"].includes(s.status))) {
+    return "A payment is still in progress. Once it's confirmed or canceled, you can archive or delete the group.";
+  }
+  if (balances.some((b) => b.netCents !== 0)) {
+    const mine = balances.find((b) => b.userId === meId)?.netCents ?? 0;
+    return mine < 0
+      ? "You still owe money in this group. Everyone has to be settled up first."
+      : "Not everyone is settled up yet. Everyone has to be settled up first.";
+  }
+  return null;
+}
+
+function LifecycleButton({
+  groupId,
+  groupName,
+  archived,
+  blocker,
+  onArchived,
+  onDeleted,
+}: {
+  groupId: string;
+  groupName: string;
+  archived: boolean;
+  blocker: string | null;
+  onArchived: () => void;
+  onDeleted: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"archive" | "delete" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(action: "archive" | "delete") {
+    setBusy(action);
+    setError(null);
+    try {
+      if (action === "archive") {
+        await api(`/api/groups/${groupId}/archive`, { method: "POST", body: { action: "archive" } });
+        setOpen(false);
+        onArchived();
+      } else {
+        await api(`/api/groups/${groupId}`, { method: "DELETE" });
+        setOpen(false);
+        onDeleted();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't do that.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setError(null);
+          setOpen(true);
+        }}
+        className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-[var(--on-masthead-muted)] ring-1 ring-white/15 transition-colors duration-150 hover:bg-white/10 hover:text-[var(--on-masthead)]"
+      >
+        <TrashIcon className="h-4 w-4" />
+        {archived ? "Delete group" : "Archive or delete"}
+      </button>
+      <Dialog
+        open={open}
+        onClose={() => busy === null && setOpen(false)}
+        title={archived ? `Delete ${groupName}?` : `Archive or delete ${groupName}?`}
+      >
+        <div className="flex flex-col gap-4 p-5">
+          {!archived && (
+            <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
+              <span className="font-medium text-[var(--text)]">Move to archive</span> keeps the group and its history
+              for everyone to look back on, under Archived. Nothing can be added or changed, and you can restore it
+              any time.
+            </p>
+          )}
+          <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
+            <span className="font-medium text-[var(--text)]">Delete</span> removes the group for everyone in it. This
+            can&apos;t be undone.
+          </p>
+          {blocker && <Alert tone="warning">{blocker}</Alert>}
+          {error && <Alert>{error}</Alert>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" size="sm" className="h-11 sm:h-9" onClick={() => setOpen(false)} disabled={busy !== null}>
+              Cancel
+            </Button>
+            {!archived && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-11 sm:h-9"
+                disabled={blocker !== null || busy !== null}
+                loading={busy === "archive"}
+                onClick={() => run("archive")}
+              >
+                Move to archive
+              </Button>
+            )}
+            <Button
+              variant="danger"
+              size="sm"
+              className="h-11 sm:h-9"
+              disabled={blocker !== null || busy !== null}
+              loading={busy === "delete"}
+              onClick={() => run("delete")}
+            >
+              Confirm delete
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+function ArchivedBanner({
+  groupId,
+  archivedAt,
+  isCreator,
+  onRestored,
+}: {
+  groupId: string;
+  archivedAt: string;
+  isCreator: boolean;
+  onRestored: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const when = new Date(archivedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return (
+    <section
+      aria-label="Archived group"
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-4 py-3"
+    >
+      <p className="min-w-0 flex-1 text-[14px] leading-relaxed">
+        <span className="font-medium">Archived {when}.</span>{" "}
+        <span className="text-[var(--text-muted)]">This group is read-only: kept for looking back on.</span>
+      </p>
+      {isCreator && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="h-11 w-full sm:h-9 sm:w-auto"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await api(`/api/groups/${groupId}/archive`, { method: "POST", body: { action: "restore" } });
+              onRestored();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Couldn't restore it.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Restore group
+        </Button>
+      )}
+      {error && (
+        <div className="w-full">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+    </section>
   );
 }

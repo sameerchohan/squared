@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { expenseGuestShares, expenses, expenseShares, groups } from "@/db/schema";
 import { canModifyExpense } from "@/lib/expense-rules";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { resolveSplit, splitSchema } from "@/server/expense-split";
 
@@ -29,7 +29,7 @@ async function loadEditableExpense(
   groupId: string,
   expenseId: string
 ) {
-  await requireGroupMember(userId, groupId);
+  await requireWritableGroupMember(userId, groupId);
 
   const [row] = await db
     .select({ expense: expenses, groupCreatedBy: groups.createdBy })

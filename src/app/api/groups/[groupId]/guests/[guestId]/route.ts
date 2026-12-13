@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { expenseGuestShares, groupGuests } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { assertNameIsFree, assertSponsorIsMember } from "@/server/guests";
 
@@ -36,7 +36,7 @@ export const PATCH = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/guests/[guestId]">) => {
     const userId = await requireUserId();
     const { groupId, guestId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
     await loadGuest(groupId, guestId);
 
     const body = updateGuestSchema.parse(await req.json());
@@ -67,7 +67,7 @@ export const DELETE = apiHandler(
   async (_req, ctx: RouteContext<"/api/groups/[groupId]/guests/[guestId]">) => {
     const userId = await requireUserId();
     const { groupId, guestId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
     await loadGuest(groupId, guestId);
 
     const [used] = await db

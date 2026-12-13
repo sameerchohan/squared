@@ -4,7 +4,7 @@ import { expenses, groupMembers, groups, settlements, users } from "@/db/schema"
 import { formatCents } from "@/lib/format";
 import { canRemoveMember, PENDING_CONFIRMATION_REASON } from "@/lib/membership-rules";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { groupNetBalances } from "@/server/group-integrity";
 
@@ -27,7 +27,7 @@ export const DELETE = apiHandler(
   async (_req, ctx: RouteContext<"/api/groups/[groupId]/members/[userId]">) => {
     const actorId = await requireUserId();
     const { groupId, userId } = await ctx.params;
-    await requireGroupMember(actorId, groupId);
+    await requireWritableGroupMember(actorId, groupId);
 
     const leavingSelf = actorId === userId;
 

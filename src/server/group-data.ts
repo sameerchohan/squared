@@ -8,7 +8,7 @@
 // shape the browser has always received over the API — so a server-rendered
 // first paint hands the client component the same data a refresh would.
 
-import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   expenseGuestShares,
@@ -93,10 +93,12 @@ export async function loadGroupsForUser(userId: string) {
       name: groups.name,
       createdAt: groups.createdAt,
       memberCount: sql<number>`count(*)::int`,
+      archivedAt: groups.archivedAt,
     })
     .from(groups)
     .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
-    .where(inArray(groups.id, myGroupIds))
+    // A deleted group is gone for every member.
+    .where(and(inArray(groups.id, myGroupIds), isNull(groups.deletedAt)))
     .groupBy(groups.id)
     .orderBy(groups.createdAt);
 

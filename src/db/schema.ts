@@ -139,6 +139,12 @@ export const groups = pgTable(
     // Stripe. New groups get Payment app from the create form, not from here.
     manualSettlementMode: text("manual_settlement_mode").notNull().default("trust"),
     achEnabled: boolean("ach_enabled").notNull().default(false),
+    // Archived: kept for reference under its own tab, read-only, restorable
+    // by its creator. Deleted: gone for every member. Both need everyone
+    // settled up first. Deleting is soft, because settlements are money
+    // records and never cascade (see settlements.group_id).
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
