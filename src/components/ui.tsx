@@ -579,11 +579,21 @@ export function Dialog({
   const frame = useVisualViewportFrame(open);
   useBodyScrollLock(open);
 
+  // The latest onClose, read at the moment it's needed. Callers usually pass
+  // an inline function, which is a new value on every render; if the effect
+  // below depended on it, every re-render of the parent (a keystroke in a
+  // field it holds state for) would re-run the effect and pull focus out of
+  // the field. Engineering log, entry 41.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -613,7 +623,7 @@ export function Dialog({
         first.focus();
       }
     },
-    [onClose]
+    []
   );
 
   useEffect(() => {

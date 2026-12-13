@@ -98,11 +98,12 @@ describe("reading a group's options", () => {
     const apps = Object.fromEntries(
       (res.body.members as { id: string; availableApps: unknown }[]).map((m) => [m.id, m.availableApps])
     );
-    expect(apps[alex.id]).toEqual({ venmo: true, cashapp: false, zelle: true });
-    // A US phone is enough for Venmo's fallback and for Zelle...
-    expect(apps[blair.id]).toEqual({ venmo: true, cashapp: false, zelle: true });
-    // ...a non-US one only for Zelle.
-    expect(apps[casey.id]).toEqual({ venmo: false, cashapp: false, zelle: true });
+    expect(apps[alex.id]).toEqual({ venmo: true, cashapp: false, zelle: true, venmoRequests: true, preferred: null });
+    // A US phone is enough for Venmo's fallback and for Zelle, but not for a
+    // Venmo request, which needs a username...
+    expect(apps[blair.id]).toEqual({ venmo: true, cashapp: false, zelle: true, venmoRequests: false, preferred: null });
+    // ...and a non-US one only for Zelle.
+    expect(apps[casey.id]).toEqual({ venmo: false, cashapp: false, zelle: true, venmoRequests: false, preferred: null });
     expect(res.text).not.toContain("alex-secret");
     expect(res.text).not.toContain("2815550123");
   });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { AppShell, Stat } from "@/components/app-shell";
 import {
   Alert,
@@ -33,6 +33,7 @@ import {
   ReceiptIcon,
   ScalesIcon,
   TrashIcon,
+  SettingsIcon,
   UsersIcon,
   XIcon,
 } from "@/components/icons";
@@ -41,17 +42,15 @@ import type { StoredItemization } from "@/db/schema";
 import { canModifyExpense } from "@/lib/expense-rules";
 import { formatCents } from "@/lib/format";
 import type { ScannedReceipt } from "@/lib/scanned-receipt";
-import type { SettlementStatus } from "@/db/schema";
+import type { SettlementOption } from "@/lib/settlement-modes";
+import { describeSettlement } from "@/lib/settlement-ui";
+import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
+import { PendingConfirmations, SettleUpCard, type SettleMember } from "./settle-up";
 import type { Features, GroupOverview } from "@/server/group-data";
 
 type Me = { id: string; name: string; email: string };
-type Member = {
-  id: string;
-  name: string;
-  email: string;
-  stripeOnboardingStatus: string;
-};
-type Group = { id: string; name: string; createdBy: string };
+type Member = SettleMember & { email: string };
+type Group = { id: string; name: string; createdBy: string; settlementOptions: SettlementOption[] };
 type Guest = {
   id: string;
   name: string;
@@ -86,6 +85,10 @@ type Settlement = {
   amountCents: number;
   method: string;
   status: string;
+  paymentApp: string | null;
+  stripePaymentMethodType: string | null;
+  resolvedBy: string | null;
+  declineReason: string | null;
   createdAt: string;
 };
 
@@ -247,6 +250,16 @@ export function GroupView({
               <h1 className="truncate text-[28px] font-semibold leading-tight tracking-tight sm:text-[34px]">
                 {group.name}
               </h1>
+              {group.createdBy === me.id && (
+                <div className="mt-3">
+                  <SettleOptionsButton
+                    groupId={groupId}
+                    current={group.settlementOptions}
+                    stripeAvailable={features.stripePayments}
+                    onSaved={reload}
+                  />
+                </div>
+              )}
               <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-[var(--on-masthead-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <UsersIcon className="h-4 w-4" />
@@ -300,11 +313,24 @@ export function GroupView({
             silently widens the whole page past the viewport on a phone. */}
         <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex min-w-0 flex-col gap-6">
+            <PendingConfirmations
+              groupId={groupId}
+              settlements={settlements}
+              meId={me.id}
+              nameOf={nameOf}
+              onChanged={reload}
+            />
+            <AddHandlesBanner
+              groupId={groupId}
+              groupName={group.name}
+              show={group.settlementOptions.includes("payment_app") && !hasAnyApp(members.find((m) => m.id === me.id))}
+            />
             <SettleUpCard
               groupId={groupId}
-              stripePayments={features.stripePayments}
-              balances={balances}
+              options={group.settlementOptions}
+              suggestedTransfers={balances.suggestedTransfers}
               members={members}
+              settlements={settlements}
               meId={me.id}
               nameOf={nameOf}
               onChanged={reload}
@@ -415,214 +441,6 @@ function BalancesCard({
           ))}
         </ul>
       )}
-    </CollapsibleCard>
-  );
-}
-
-function SettleUpCard({
-  groupId,
-  stripePayments,
-  balances,
-  members,
-  meId,
-  nameOf,
-  onChanged,
-}: {
-  groupId: string;
-  stripePayments: boolean;
-  balances: Balances;
-  members: Member[];
-  meId: string;
-  nameOf: (id: string) => string;
-  onChanged: () => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [payingTo, setPayingTo] = useState<string | null>(null);
-  // Recording a payment Squared didn't process is a claim about the real
-  // world that everyone else in the group has to take at face value, so it
-  // goes through a confirmation rather than a single click.
-  const [confirming, setConfirming] = useState<Transfer | null>(null);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
-
-  const mine = balances.suggestedTransfers.filter((t) => t.fromUser === meId);
-  const others = balances.suggestedTransfers.filter((t) => t.fromUser !== meId);
-
-  async function settleUp(toUser: string, amountCents: number) {
-    setError(null);
-    setPayingTo(toUser);
-    try {
-      const { checkoutUrl } = await api<{ checkoutUrl: string }>(
-        `/api/groups/${groupId}/settlements`,
-        { method: "POST", body: { toUser, amountCents } }
-      );
-      window.location.assign(checkoutUrl);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't start the payment.");
-      setPayingTo(null);
-      onChanged();
-    }
-  }
-
-  async function recordCash(transfer: Transfer) {
-    setConfirmError(null);
-    setRecording(true);
-    try {
-      await api(`/api/groups/${groupId}/settlements`, {
-        method: "POST",
-        body: {
-          toUser: transfer.toUser,
-          amountCents: transfer.amountCents,
-          method: "cash",
-        },
-      });
-      setConfirming(null);
-      onChanged();
-    } catch (e) {
-      setConfirmError(
-        e instanceof Error ? e.message : "Couldn't record that payment."
-      );
-    } finally {
-      setRecording(false);
-    }
-  }
-
-  if (balances.suggestedTransfers.length === 0) return null;
-
-  return (
-    <CollapsibleCard
-      title="Settle up"
-      description={`${balances.suggestedTransfers.length} transfer${
-        balances.suggestedTransfers.length === 1 ? "" : "s"
-      } clears the whole group.`}
-      storageKey="settle-up"
-      summary={`${balances.suggestedTransfers.length} transfer${
-        balances.suggestedTransfers.length === 1 ? "" : "s"
-      } would clear the group`}
-    >
-      <div className="p-5">
-        {error && (
-          <div className="mb-4">
-            <Alert>{error}</Alert>
-          </div>
-        )}
-
-        <ul className="flex flex-col gap-2.5">
-          {mine.map((t, i) => {
-            const recipient = members.find((m) => m.id === t.toUser);
-            const canReceive =
-              stripePayments && recipient?.stripeOnboardingStatus === "active";
-            return (
-              <li
-                key={`mine-${i}`}
-                className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--brand)]/20 bg-[var(--brand-subtle)] px-4 py-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-medium">
-                    Pay {nameOf(t.toUser)}{" "}
-                    <span className="tnum font-semibold">
-                      {formatCents(t.amountCents)}
-                    </span>
-                  </p>
-                  {stripePayments && !canReceive && (
-                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                      {nameOf(t.toUser)} can&apos;t take card payments here yet.
-                      Pay them however you normally do, then mark it paid.
-                    </p>
-                  )}
-                </div>
-                <div className="flex w-full items-center gap-2 sm:w-auto">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="h-11 flex-1 sm:h-9 sm:flex-none"
-                    disabled={payingTo !== null}
-                    onClick={() => {
-                      setConfirmError(null);
-                      setConfirming(t);
-                    }}
-                  >
-                    Mark as paid
-                  </Button>
-                  {canReceive && (
-                    <Button
-                      size="sm"
-                      className="h-11 flex-1 sm:h-9 sm:flex-none"
-                      disabled={payingTo !== null}
-                      loading={payingTo === t.toUser}
-                      onClick={() => settleUp(t.toUser, t.amountCents)}
-                    >
-                      Pay now
-                    </Button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-
-          {others.map((t, i) => (
-            <li
-              key={`other-${i}`}
-              className="flex items-center gap-2 px-1 text-[13px] text-[var(--text-muted)]"
-            >
-              <Avatar name={nameOf(t.fromUser)} className="h-6 w-6 text-[10px]" />
-              <span>
-                {nameOf(t.fromUser)} pays {nameOf(t.toUser)}{" "}
-                <span className="tnum font-medium text-[var(--text)]">
-                  {formatCents(t.amountCents)}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-
-        <p className="mt-4 border-t border-[var(--border)] pt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">
-          {stripePayments
-            ? "Card payments go through Stripe directly to the recipient's connected account. Paid another way? Mark it as paid and everyone in the group sees it settled."
-            : "Squared doesn't move the money. Pay however you normally do, then mark it as paid and everyone in the group sees it settled."}
-        </p>
-      </div>
-
-      <Dialog
-        open={confirming !== null}
-        onClose={() => {
-          if (recording) return;
-          setConfirming(null);
-          setConfirmError(null);
-        }}
-        title="Mark this as paid?"
-      >
-        <div className="flex flex-col gap-4 p-5">
-          <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
-            {confirming
-              ? `This records that you already sent ${nameOf(confirming.toUser)} ${formatCents(confirming.amountCents)} outside Squared. Their balance clears too, and everyone in the group sees the payment.`
-              : ""}
-          </p>
-          {confirmError && <Alert>{confirmError}</Alert>}
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="h-11 sm:h-9"
-              onClick={() => {
-                setConfirming(null);
-                setConfirmError(null);
-              }}
-              disabled={recording}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              className="h-11 sm:h-9"
-              loading={recording}
-              onClick={() => confirming && recordCash(confirming)}
-            >
-              Yes, I paid them
-            </Button>
-          </div>
-        </div>
-      </Dialog>
     </CollapsibleCard>
   );
 }
@@ -880,22 +698,6 @@ function ExpenseList({
   );
 }
 
-// Keyed by every status, so adding one to the schema fails the build here
-// until it has a label, instead of showing its raw name in history.
-const SETTLEMENT_STATUS: Record<
-  SettlementStatus,
-  { label: string; tone: "neutral" | "positive" | "negative" | "warning" }
-> = {
-  pending: { label: "Awaiting payment", tone: "warning" },
-  processing: { label: "Processing", tone: "warning" },
-  succeeded: { label: "Paid", tone: "positive" },
-  failed: { label: "Failed", tone: "negative" },
-  awaiting_confirmation: { label: "Waiting for confirmation", tone: "warning" },
-  declined: { label: "Declined", tone: "neutral" },
-  canceled: { label: "Canceled", tone: "neutral" },
-  reversed: { label: "Reversed", tone: "negative" },
-};
-
 function SettlementHistory({
   settlements,
   nameOf,
@@ -921,10 +723,7 @@ function SettlementHistory({
     >
       <ul className="divide-y divide-[var(--border)]">
         {settlements.map((s) => {
-          const status = SETTLEMENT_STATUS[s.status as SettlementStatus] ?? {
-            label: s.status,
-            tone: "neutral" as const,
-          };
+          const described = describeSettlement(s, { nameOf, meId });
           return (
             <li key={s.id} className="flex items-center gap-3 px-5 py-3">
               <div className="min-w-0 flex-1">
@@ -940,16 +739,22 @@ function SettlementHistory({
                       day: "numeric",
                     })}
                   </time>
-                  {s.method === "cash" && <span> · Paid outside Squared</span>}
+                  <span> · {described.label}</span>
                 </p>
               </div>
-              <span className="tnum text-[14px] font-semibold">
+              <span
+                className={cx(
+                  "tnum text-[14px] font-semibold",
+                  // A payment that didn't happen reads as struck through, so
+                  // it can't be mistaken for one that counts.
+                  described.tone === "muted" && "text-[var(--text-faint)] line-through"
+                )}
+              >
                 {formatCents(s.amountCents)}
               </span>
-              <Badge tone={status.tone}>
-                {s.status === "succeeded" && <CheckIcon className="h-3 w-3" />}
-                {status.label}
-              </Badge>
+              {described.tone === "positive" && (
+                <CheckIcon className="h-4 w-4 shrink-0 text-[var(--positive)]" aria-label="Counts as paid" />
+              )}
             </li>
           );
         })}
@@ -1359,5 +1164,142 @@ function AddExpenseCard({
         }}
       />
     </Card>
+  );
+}
+
+function hasAnyApp(member: Member | undefined) {
+  const apps = member?.availableApps;
+  return Boolean(apps && (apps.venmo || apps.cashapp || apps.zelle));
+}
+
+/**
+ * In a payment-app group, someone with no way to be paid holds everyone up,
+ * so they're asked once per group. Dismissing it is remembered on this
+ * device; adding a handle makes it go away for good.
+ */
+function AddHandlesBanner({ groupId, groupName, show }: { groupId: string; groupName: string; show: boolean }) {
+  const key = `squared-handles-banner-dismissed:${groupId}`;
+  // Read through useSyncExternalStore so the server render (treated as
+  // dismissed) and the first client render agree, and the banner never
+  // flashes in and back out.
+  const dismissed = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("storage", onChange);
+      window.addEventListener("squared-banner", onChange);
+      return () => {
+        window.removeEventListener("storage", onChange);
+        window.removeEventListener("squared-banner", onChange);
+      };
+    },
+    () => {
+      try {
+        return localStorage.getItem(key) === "1";
+      } catch {
+        return false;
+      }
+    },
+    () => true
+  );
+  if (!show || dismissed) return null;
+  return (
+    <div className="flex items-start gap-3 rounded-xl border border-[var(--brand)]/25 bg-[var(--brand-subtle)] px-4 py-3">
+      <p className="min-w-0 flex-1 text-[14px] leading-relaxed">
+        Add your Venmo, Cash App or Zelle so people in {groupName} can pay you.{" "}
+        <Link
+          href={`/account?return=${encodeURIComponent(`/groups/${groupId}`)}`}
+          className="font-medium text-[var(--brand)] underline underline-offset-2"
+        >
+          Add how you get paid
+        </Link>
+      </p>
+      <IconButton
+        label="Dismiss"
+        onClick={() => {
+          try {
+            localStorage.setItem(key, "1");
+          } catch {
+            // Private mode: it just comes back next visit.
+          }
+          window.dispatchEvent(new Event("squared-banner"));
+        }}
+      >
+        <XIcon className="h-4 w-4" />
+      </IconButton>
+    </div>
+  );
+}
+
+/** The creator's control for how the group settles up. */
+function SettleOptionsButton({
+  groupId,
+  current,
+  stripeAvailable,
+  onSaved,
+}: {
+  groupId: string;
+  current: SettlementOption[];
+  stripeAvailable: boolean;
+  onSaved: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState<SettlementOption[]>(current);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/api/groups/${groupId}/settings`, { method: "PATCH", body: { settlementOptions: value } });
+      setSaved(true);
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save that.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setValue(current);
+          setSaved(false);
+          setError(null);
+          setOpen(true);
+        }}
+        className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-[var(--on-masthead-muted)] ring-1 ring-white/15 transition-colors duration-150 hover:bg-white/10 hover:text-[var(--on-masthead)]"
+      >
+        <SettingsIcon className="h-4 w-4" />
+        Settle-up options
+      </button>
+      <Dialog
+        open={open}
+        onClose={() => !saving && setOpen(false)}
+        title="Settle-up options"
+        description="Changes apply to new payments. Payments already waiting for confirmation aren't affected."
+      >
+        <div className="flex flex-col gap-4 p-5">
+          <SettlementOptionsPicker value={value} onChange={(v) => { setValue(v); setSaved(false); }} stripeAvailable={stripeAvailable} />
+          {error && <Alert>{error}</Alert>}
+          {saved && (
+            <p role="status" className="rounded-lg bg-[var(--positive-subtle)] px-3 py-2 text-[13px] text-[var(--positive)]">
+              Saved. Payments already waiting for confirmation aren&apos;t affected.
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" size="sm" className="h-11 sm:h-9" onClick={() => setOpen(false)} disabled={saving}>
+              {saved ? "Close" : "Cancel"}
+            </Button>
+            <Button size="sm" className="h-11 sm:h-9" loading={saving} onClick={save}>
+              Save
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </>
   );
 }

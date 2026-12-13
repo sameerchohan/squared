@@ -191,6 +191,10 @@ export async function loadGroupDetail(groupId: string) {
           venmo: sql<boolean>`(${users.venmoUsername} IS NOT NULL OR ${users.phoneE164} ~ '^[+]1[0-9]{10}$')`,
           cashapp: sql<boolean>`(${users.cashappCashtag} IS NOT NULL)`,
           zelle: sql<boolean>`(${users.zelleContact} IS NOT NULL OR ${users.phoneE164} IS NOT NULL)`,
+          // A Venmo request needs a username; the phone fallback only pays.
+          venmoRequests: sql<boolean>`(${users.venmoUsername} IS NOT NULL)`,
+          // Which app to show first when paying them. Not a handle.
+          preferred: users.preferredPaymentApp,
         },
       })
       .from(groupMembers)

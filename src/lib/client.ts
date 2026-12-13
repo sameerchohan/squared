@@ -5,6 +5,22 @@
 
 export class UnauthorizedError extends Error {}
 
+/**
+ * A refusal from the API. Still an Error with the API's message, so existing
+ * `e instanceof Error ? e.message : …` handling is unchanged; `details`
+ * carries anything else the response said, such as the id of a payment that
+ * already exists.
+ */
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly details: Record<string, unknown>
+  ) {
+    super(message);
+  }
+}
+
 export async function api<T>(
   path: string,
   options?: { method?: string; body?: unknown }
@@ -24,12 +40,13 @@ export async function api<T>(
           : JSON.stringify(options.body),
   });
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & Record<string, unknown>;
   if (res.status === 401) {
     throw new UnauthorizedError(data.error ?? "Not signed in");
   }
   if (!res.ok) {
-    throw new Error(data.error ?? `Request failed (${res.status})`);
+    const { error, ...details } = data;
+    throw new RequestError(error ?? `Request failed (${res.status})`, res.status, details);
   }
   return data as T;
 }

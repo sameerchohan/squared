@@ -39,9 +39,14 @@ Which statuses count is defined once (`RELEASED_SETTLEMENT_STATUSES` and `COUNTI
 A partial unique index allows one open claim per payer, payee and group (`WHERE status = 'awaiting_confirmation'`). It keeps the payee's list of things to confirm short, stops a payer piling up claims, and, being in the database, holds under concurrent requests: a test opens two transactions and shows the second insert waits and is refused.
 
 ### Payment handles are visible only in context
-Venmo usernames, cashtags, phone numbers and Zelle contacts are personal. They are never returned by a list or overview endpoint, not even a user's own, and are only meant to be sent to a member who is paying that person, for that payment. A test calls every read endpoint as payer, payee and outsider and searches the whole response for each handle value and field name, so a new field that leaks one fails however it's named.
+Venmo usernames, cashtags, phone numbers and Zelle contacts are personal. They are never returned by a list or overview endpoint, not even a user's own, and are only sent to a member who is paying that person, for that payment: the pay dialog's options (`/pay-options`) and the hand-off answer only someone who owes the recipient, for at most what they owe, and the payee's Venmo request only exists for a real debt. Everywhere else a member's apps are yes/no flags (`availableApps`), computed in SQL so the handle never leaves the database. A test calls every read endpoint as payer, payee and outsider and searches the whole response for each handle value and field name, so a new field that leaks one fails however it's named.
 
 The database checks each handle's format too, so a value written outside the API can't produce a broken or misleading payment link.
+
+### Browser tests run on a phone and a desktop, in both themes
+Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
+
+Payment apps are never really opened: navigation to Venmo, Cash App or Stripe is answered locally, and the test asserts where the app was sent.
 
 ### `settlements.group_id` does not cascade
 Every other foreign key cascades. This one deliberately does not: settlements are money-movement records and must survive an attempt to delete their group. The consequence is that a group with payment history cannot be hard-deleted, which is the correct outcome.
