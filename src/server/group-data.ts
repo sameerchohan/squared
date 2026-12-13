@@ -8,7 +8,7 @@
 // shape the browser has always received over the API — so a server-rendered
 // first paint hands the client component the same data a refresh would.
 
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   expenseGuestShares,
@@ -19,10 +19,14 @@ import {
   groups,
   settlements,
   users,
+  type ManualSettlementMode,
 } from "@/db/schema";
 import { computeNetBalances, simplifyDebts } from "@/lib/balances";
+import { RELEASED_SETTLEMENT_STATUSES } from "@/lib/settlement-rules";
+import { effectiveOptions } from "@/lib/settlement-modes";
 import { ApiError } from "./errors";
 import { isScanConfigured } from "./receipt-scan";
+import { appEnv, stripePaymentsEnabled } from "./features";
 
 /** What a value looks like after a trip through JSON: dates become strings. */
 export type Jsonified<T> = T extends Date
@@ -37,6 +41,27 @@ export type Jsonified<T> = T extends Date
 function asJson<T>(value: T): Jsonified<T> {
   return JSON.parse(JSON.stringify(value));
 }
+
+/**
+ * The one filter for "this settlement still counts against the debt", used by
+ * every query that feeds balances. Spelled out once so a new released status
+ * (lib/settlement-rules.ts) takes effect everywhere at the same moment, rather
+ * than in whichever queries someone remembered to update.
+ */
+export function settlementCountsFilter() {
+  return notInArray(settlements.status, [...RELEASED_SETTLEMENT_STATUSES]);
+}
+
+/**
+ * Per-deployment switches the client needs to decide what to render. Fixed
+ * for the life of a deployment, so a page reads them once from its first
+ * server render and doesn't refetch them.
+ */
+export function loadFeatures() {
+  return { stripePayments: stripePaymentsEnabled(), appEnv: appEnv() };
+}
+
+export type Features = ReturnType<typeof loadFeatures>;
 
 export async function loadMe(userId: string) {
   const [user] = await db
@@ -68,10 +93,12 @@ export async function loadGroupsForUser(userId: string) {
       name: groups.name,
       createdAt: groups.createdAt,
       memberCount: sql<number>`count(*)::int`,
+      archivedAt: groups.archivedAt,
     })
     .from(groups)
     .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
-    .where(inArray(groups.id, myGroupIds))
+    // A deleted group is gone for every member.
+    .where(and(inArray(groups.id, myGroupIds), isNull(groups.deletedAt)))
     .groupBy(groups.id)
     .orderBy(groups.createdAt);
 
@@ -105,10 +132,25 @@ export async function loadGroupsForUser(userId: string) {
       .where(
         and(
           inArray(settlements.groupId, groupIds),
-          ne(settlements.status, "failed")
+          settlementCountsFilter()
         )
       ),
   ]);
+
+  // Payments someone says they've sent the caller, still waiting for the
+  // caller to confirm: the badge on each group in the dashboard.
+  const awaitingRows = await db
+    .select({ groupId: settlements.groupId, count: sql<number>`count(*)::int` })
+    .from(settlements)
+    .where(
+      and(
+        inArray(settlements.groupId, groupIds),
+        eq(settlements.toUser, userId),
+        eq(settlements.status, "awaiting_confirmation")
+      )
+    )
+    .groupBy(settlements.groupId);
+  const awaitingByGroup = new Map(awaitingRows.map((r) => [r.groupId, r.count]));
 
   const netByGroup = new Map<string, number>();
   for (const groupId of groupIds) {
@@ -125,7 +167,11 @@ export async function loadGroupsForUser(userId: string) {
   }
 
   return asJson(
-    rows.map((g) => ({ ...g, netCents: netByGroup.get(g.id) ?? 0 }))
+    rows.map((g) => ({
+      ...g,
+      netCents: netByGroup.get(g.id) ?? 0,
+      awaitingMyConfirmation: awaitingByGroup.get(g.id) ?? 0,
+    }))
   );
 }
 
@@ -139,6 +185,19 @@ export async function loadGroupDetail(groupId: string) {
         email: users.email,
         stripeOnboardingStatus: users.stripeOnboardingStatus,
         joinedAt: groupMembers.joinedAt,
+        // Which apps each member can be paid through, as yes/no only. Worked
+        // out in SQL so the handles themselves never leave the database
+        // here; they are sent only for a specific payment (the hand-off).
+        // Must agree with hasHandleFor in lib/payment-handles.ts.
+        availableApps: {
+          venmo: sql<boolean>`(${users.venmoUsername} IS NOT NULL OR ${users.phoneE164} ~ '^[+]1[0-9]{10}$')`,
+          cashapp: sql<boolean>`(${users.cashappCashtag} IS NOT NULL)`,
+          zelle: sql<boolean>`(${users.zelleContact} IS NOT NULL OR ${users.phoneE164} IS NOT NULL)`,
+          // A Venmo request needs a username; the phone fallback only pays.
+          venmoRequests: sql<boolean>`(${users.venmoUsername} IS NOT NULL)`,
+          // Which app to show first when paying them. Not a handle.
+          preferred: users.preferredPaymentApp,
+        },
       })
       .from(groupMembers)
       .innerJoin(users, eq(users.id, groupMembers.userId))
@@ -148,7 +207,11 @@ export async function loadGroupDetail(groupId: string) {
   if (!group) {
     throw new ApiError(404, "Group not found");
   }
-  return asJson({ group, members });
+  const settlementOptions = effectiveOptions(
+    { manualMode: group.manualSettlementMode as ManualSettlementMode, achEnabled: group.achEnabled },
+    { stripeAvailable: stripePaymentsEnabled() }
+  );
+  return asJson({ group: { ...group, settlementOptions }, members });
 }
 
 export async function loadGuests(groupId: string) {
@@ -277,7 +340,7 @@ export async function loadBalances(groupId: string) {
       })
       .from(settlements)
       .where(
-        and(eq(settlements.groupId, groupId), ne(settlements.status, "failed"))
+        and(eq(settlements.groupId, groupId), settlementCountsFilter())
       ),
     db
       .select({ id: users.id, name: users.name })
@@ -315,7 +378,12 @@ export async function loadSettlements(groupId: string) {
       toUser: settlements.toUser,
       amountCents: settlements.amountCents,
       method: settlements.method,
+      paymentApp: settlements.paymentApp,
+      stripePaymentMethodType: settlements.stripePaymentMethodType,
       status: settlements.status,
+      resolvedBy: settlements.resolvedBy,
+      resolvedAt: settlements.resolvedAt,
+      declineReason: settlements.declineReason,
       createdAt: settlements.createdAt,
     })
     .from(settlements)
@@ -347,6 +415,7 @@ export async function loadGroupOverview(userId: string, groupId: string) {
     members: detail.members,
     guests,
     scanEnabled: isScanConfigured(),
+    features: loadFeatures(),
     expenses: expenseList,
     balances,
     settlements: settlementList,
@@ -360,7 +429,7 @@ export async function loadDashboard(userId: string) {
     loadMe(userId),
     loadGroupsForUser(userId),
   ]);
-  return { user, groups: groupList };
+  return { user, groups: groupList, features: loadFeatures() };
 }
 
 export type Dashboard = Awaited<ReturnType<typeof loadDashboard>>;

@@ -1,5 +1,5 @@
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireGroupMember, requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { enforceRateLimit } from "@/server/rate-limit";
 import {
@@ -23,7 +23,7 @@ export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/receipt-scan">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
 
     // Unlike the rest of the app, every one of these costs real money, so it
     // is limited per person rather than per address: a shared restaurant wifi

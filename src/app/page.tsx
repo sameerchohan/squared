@@ -11,7 +11,7 @@ import { DashboardView } from "./dashboard-view";
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ stripe?: string | string[] }>;
+  searchParams: Promise<{ stripe?: string | string[]; deleted?: string | string[] }>;
 }) {
   const userId = await getSessionUserId();
   if (!userId) redirect("/login");
@@ -25,9 +25,14 @@ export default async function HomePage({
     throw error;
   }
 
-  const { stripe } = await searchParams;
+  const { stripe, deleted } = await searchParams;
+  // Only a deployment with Stripe on has an onboarding flow to return from.
   const stripeReturn =
-    stripe === "return" || stripe === "refresh" ? stripe : null;
+    initial.features.stripePayments && (stripe === "return" || stripe === "refresh")
+      ? stripe
+      : null;
 
-  return <DashboardView initial={initial} stripeReturn={stripeReturn} />;
+  // Rendered as plain text, so nothing in the parameter can do anything.
+  const deletedName = typeof deleted === "string" ? deleted.slice(0, 100) : null;
+  return <DashboardView initial={initial} stripeReturn={stripeReturn} deletedName={deletedName} />;
 }

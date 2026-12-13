@@ -469,3 +469,113 @@ To check the rewrite, the previous production build and the new one were run sid
 **Fix.** `src/db/index.ts` and `scripts/migrate.mjs` drop `sslmode` from the URL before handing it to `pg`. Verification is unchanged: certificates are still checked against the system trust store with `rejectUnauthorized: true`. A build served against the production database answered health and sign-in with no warning logged.
 
 **Lesson.** Log noise has a cost: it hides the errors you need to see. Fifteen harmless warnings made two real 500s easy to miss.
+
+---
+
+## 35. Every preview deployment ran against the production database
+
+**Symptom.** Setting up a separate dev environment started from a comment in `scripts/migrate-on-deploy.mjs`: "Preview deployments share the production DATABASE_URL on Vercel." `vercel env ls` confirmed it, and showed more. `DATABASE_URL` and `JWT_SECRET` on the `squared` project are both scoped to Production *and* Preview, so a preview of any branch, merged or not, reads and writes production data and signs sessions with the production secret. The deploy script only stopped previews from *migrating* production. Their code still ran against it.
+
+**Diagnosis.** The assumed dev environment, `squared-trip.sameerchohan.com`, turned out not to be a preview at all. It is a separate Vercel project with no git connection, last deployed from the CLI 71 days earlier, on its own Neon project. So there was no dev environment tracking the code, and the previews that did track it were pointed at production.
+
+**Fix.** Dev becomes a Preview deployment of a long-lived `dev` branch, with its own `DATABASE_URL`, `JWT_SECRET` and `APP_ENV=dev` scoped to that branch, on a Neon branch seeded without real user data. `scripts/deploy-target.mjs` decides who may migrate: production builds, and Preview builds of `dev` with `APP_ENV=dev` that can show their database host isn't production's. A dev build that can't tell which host is production refuses, rather than assuming it's safe. Eleven tests cover the decision. `DATABASE_URL` and `JWT_SECRET` are now Production-only, and every other preview gets the dev database and a secret of its own, so no preview can touch production data or mint a production session. Dev now lives at `dev-squared.sameerchohan.com`; the old `squared-trip` address was retired.
+
+**Lesson.** A guard on one dangerous action (migrating) made the shared database look handled. The bigger risk was the code that runs every day against it.
+
+---
+
+## 36. A schema-only database branch would have failed its first migration
+
+**Symptom.** The dev database was created as a Neon schema-only branch of production, so that no real user's data was ever copied into it. Before pointing a deploy at it, a check showed all 9 application tables present, but `drizzle.__drizzle_migrations` had 0 rows.
+
+**Diagnosis.** A schema-only branch copies every table's definition and none of its rows, and drizzle's migration journal is just another table. With the schema present and the journal empty, the migrator would have tried to apply `0000` again on the first dev deploy and failed on "relation already exists". The migration step runs before the build, so that would have been a failed deploy.
+
+**Fix.** The branch held no data, so both schemas were dropped and the six migrations applied from scratch, the same way CI's migrations job builds a database. The journal then read 6 rows and the seed loaded on top.
+
+**Lesson.** A migration journal is data, not schema. Anything that copies a database's structure without its rows leaves the journal and the tables disagreeing about what's applied.
+
+---
+
+## 37. A phone-number CHECK that would have broken every phone save
+
+**Symptom.** Reading the generated migration for the new payment-handle columns, the phone constraint said `phone_e164 ~ '^+[1-9][0-9]{7,14}$'`. The schema in TypeScript said `'^\+[1-9]…'`.
+
+**Diagnosis.** The constraint is written inside a tagged template (`` sql`…` ``), and in a template literal `\+` is just `+`, so the backslash never reached SQL. `^+` isn't a valid Postgres regex: a quantifier after an anchor fails with "quantifier operand invalid". The migration would still have applied, because every existing row's phone is NULL and `phone_e164 IS NULL OR …` never evaluates the regex. So the failure would have waited for the first person to save a phone number, and then every save would have failed with a 500, for everyone.
+
+**Fix.** The pattern uses `[+]`, a character class that needs no escaping in any of the layers between TypeScript and Postgres. Database tests save a valid number and assert that `2815550123`, `1+2815550123` and four other malformed values are each refused by `users_phone_e164_check`, named explicitly so a test can't pass because some other rule, or an invalid pattern, failed.
+
+**Lesson.** A regex in SQL in a template string goes through two escaping layers, and a pattern behind `IS NULL OR` isn't checked until the first real value arrives, which is after the deploy. Read the generated SQL, and test the constraint with a value it should accept as well as ones it should refuse.
+
+---
+
+## 38. Removing a member could race with recording a payment
+
+**Symptom.** Found while adding the rule that a member with a payment awaiting confirmation can't leave. The removal route read the member's balance and then deleted the membership, in separate statements with no lock.
+
+**Diagnosis.** Settlement creation validates and inserts under a per-group advisory lock; removal didn't take it. So between removal reading "balance zero" and deleting the membership, a settlement could be recorded against that member, leaving a payment, or with this release a claim waiting for confirmation, attached to someone no longer in the group.
+
+**Fix.** Removal now runs its reads and the delete in one transaction holding the same `pg_advisory_xact_lock(hashtext(group_id))`, so the two operations are serialized per group. The queries inside run one after another, since a transaction is one connection and `pg` is retiring concurrent queries on a single client. Database tests drive the route with a real session stub for payer, payee, creator, bystander and outsider.
+
+**Lesson.** A lock protects an invariant only if every writer that depends on it takes the lock. The settlement path had one; the path that removed the other side of the settlement didn't.
+
+---
+
+## 39. Builds failed when Google Fonts didn't answer
+
+**Symptom.** CI's `ci` job failed twice in one day with `Module not found: Can't resolve '@vercel/turbopack-next/internal/font/google/font'`, 24 times over, once per font file. Both times a re-run of the same commit passed, and the Vercel build of the same commit had passed too.
+
+**Diagnosis.** `next/font/google` downloads the typeface from Google during the build, so it can be served from the app's own domain. When that request fails, Turbopack can't resolve the font module and the whole build fails. The download had nothing to do with the code under review, but a network blip took the build down regardless, and a re-run only hides it until the next time.
+
+**Fix.** IBM Plex Sans is served through `next/font/local` from four committed WOFF2 files (Latin, weights 400 to 700, with the SIL Open Font License beside them). The compiled CSS has four `@font-face` rules pointing at the app's own `/_next/static/media` and no Google URL. The Latin subset is the same one Google served, so no glyph changed.
+
+**Lesson.** A build that fetches from the internet is a build that fails when the internet does. Anything fixed, like a typeface, belongs in the repository.
+
+---
+
+## 40. A race test that passed with the locks removed
+
+**Symptom.** Checking whether the new tests could fail, the test for "a confirm and a cancel arrive at the same moment, only one wins" still passed three runs in a row after both the advisory lock and the `FOR UPDATE` row lock were taken out of the resolve route.
+
+**Diagnosis.** The test fired the two requests with `Promise.all` and asserted one 200 and one 409. Two requests from one process rarely overlap inside the few milliseconds that matter: the first usually committed before the second read the row, so the second saw "already confirmed" and returned 409 without any lock involved. A first fix, checking that the second request was "still running after 500ms", passed without the lock too: against a remote database a handful of round trips takes that long on its own.
+
+**Fix.** The race is now forced and observed rather than hoped for. `holdTransaction()` opens a transaction on its own connection, takes the group's lock and makes the conflicting change; the request under test runs; `someoneIsBlocked()` asks `pg_locks` until a session is waiting on a lock it hasn't been granted; only then is the held transaction committed, and the request has to see the change. With the locks removed, the resolve test and the "can't pay the same debt twice" test now fail every time. The held transaction rolls itself back if a test fails first, so one failure can't hang the suite.
+
+The same check showed one thing working that wasn't expected to need the lock: two simultaneous payment-app claims for the same pair are refused even without it, because the partial unique index makes the second insert wait on the first's uncommitted row. That test is kept as evidence the index holds on its own.
+
+**Lesson.** A concurrency test that passes isn't evidence until it has been seen to fail without the thing it protects. Forcing the overlap and asking the database who is waiting makes it deterministic.
+
+---
+
+## 41. Every dialog with a field in it lost focus on each keystroke
+
+**Symptom.** A component test typed "60.01" into the new pay dialog's amount field and the field held "6". The end-to-end tests had passed, because Playwright's `fill()` sets the whole value in one event.
+
+**Diagnosis.** `Dialog` registered its keyboard handler and its open-time focus in an effect that depended on `onClose`. Callers pass `onClose` inline, which is a new function on every render. The new pay, Trust and bank dialogs keep the amount in the same component that renders the dialog, so each keystroke re-rendered it, changed `onClose`, re-ran the effect, and the effect's cleanup sent focus back to the button that opened the dialog before the panel took it again. Only the first character ever reached the field. Older dialogs escaped only because their fields kept their state inside a child component, so the dialog's parent didn't re-render while someone typed.
+
+**Fix.** `Dialog` keeps the latest `onClose` in a ref and reads it when Escape is pressed, so the effect depends only on whether the dialog is open. A dialog regression test types through a re-rendering parent; it fails on the old `Dialog` and passes on the new one. The end-to-end tests now type amounts one key at a time, and they too fail with the old `Dialog` on both phone and desktop.
+
+**Lesson.** An effect that manages focus must not depend on a callback prop. And a test that sets a field's value in one go isn't testing typing.
+
+---
+
+## 42. A seeded payment that could never finish
+
+**Symptom.** Before releasing settlement modes to prod, the release checklist queried prod for Stripe settlements still `pending` or `processing`, because prod's Stripe is switched off in this release and nothing would move them afterwards. It found one: $150 from Sofia to Daniel in "Lisbon, October", processing since 28 August.
+
+**Diagnosis.** It had no Checkout session and no payment intent, so it had never touched Stripe. `scripts/seed.mjs` creates it on purpose, so the demo shows a payment in every state. While prod could take bank transfers that was only cosmetic. Once it can't, the row would read "Bank transfer · Processing" forever, keep $150 of the debt reserved, and stop that group from ever being archived or deleted, which needs nothing in flight.
+
+**Fix.** With Sameer's approval, that one row was marked `succeeded` on prod, guarded by its id, method, status and missing session so it couldn't touch anything else; the query then showed none left. The seed now creates it as paid.
+
+**Lesson.** Seed data is part of the product's state. When a feature is switched off, check that nothing seeded still depends on it.
+
+---
+
+## 43. Every push to dev showed a failing CI run, unnoticed for a day
+
+**Symptom.** Opening the release PR from `dev` to `main`, its checks listed one `terraform-plan` failure: "Not authorized to perform sts:AssumeRoleWithWebIdentity". It came from the push run on `dev`, not the PR run. The history showed the same failure on all twelve pushes to `dev` since the branch was created.
+
+**Diagnosis.** Phase 1 added `dev` to the branches whose pushes run CI. The `terraform-plan` job assumes an AWS role through GitHub OIDC, and that role's trust policy accepts only pull requests and pushes to `main`. So every merge into `dev` produced a red run. Every other job passed, and every PR's own checks were green, which is what was being watched, so nobody saw it.
+
+**Fix.** `terraform-plan` now runs on pull requests from this repository and on pushes to `main`, and is skipped on pushes to `dev`. Nothing loses coverage: every change is planned on its PR into `dev` and again on the release PR into `main`. The AWS trust policy stays as narrow as it was.
+
+**Lesson.** A pipeline has more than one trigger. After changing when CI runs, watch the runs it newly creates, not only the PR checks already being watched.

@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -82,6 +82,73 @@ jobs:
             exit 1
           fi
 
+      # Constraints, concurrency and route handlers against the real schema
+      # just migrated above. The tests empty every table, which is why they
+      # run only against this throwaway service container.
+      - name: Database tests
+        run: npm run test:db
+        env:
+          TEST_DATABASE_URL: postgresql://squared:squared@localhost:5432/squared
+
+  # The app in a real browser against a real database: a 375px phone and a
+  # desktop, each in light and dark. Catches what unit tests can't, such as a
+  # dialog that opens off-screen once the page is scrolled, or a field that
+  # loses focus while someone types into it.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: squared
+          POSTGRES_PASSWORD: squared
+          POSTGRES_DB: squared
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U squared"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://squared:squared@localhost:5432/squared
+      PGSSLMODE: disable
+      JWT_SECRET: e2e-only-not-a-real-secret-0123456789abcdef
+      APP_URL: http://localhost:3100
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Apply migrations
+        run: node scripts/migrate.mjs
+
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Build
+        run: npm run build
+
+      # Playwright starts the built app itself (playwright.config.ts).
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      - name: Keep the report and failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   docker:
     name: docker
     runs-on: ubuntu-latest
@@ -124,8 +191,12 @@ jobs:
   terraform-plan:
     name: terraform-plan
     runs-on: ubuntu-latest
-    # Skipped on forks, which cannot be granted the role.
-    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push'
+    # Pull requests from this repository, and pushes to main: the triggers the
+    # AWS role's trust policy accepts. Skipped on forks, which can't be
+    # granted the role, and on pushes to dev, which it doesn't trust; every
+    # change still gets a plan, on its PR into dev and again on dev's PR to
+    # main.
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       id-token: write
       contents: read

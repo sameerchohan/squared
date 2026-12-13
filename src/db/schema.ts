@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -9,6 +10,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -31,16 +33,39 @@ export const SETTLEMENT_STATUSES = [
   "processing",
   "succeeded",
   "failed",
+  // A payment-app settlement the payer says is sent and the payee hasn't
+  // confirmed. It holds the debt, like a pending Stripe payment does.
+  "awaiting_confirmation",
+  // The payee said the money never arrived.
+  "declined",
+  // The payer withdrew it before the payee confirmed.
+  "canceled",
+  // An ACH payment that succeeded and was later returned or disputed.
+  "reversed",
 ] as const;
 export type SettlementStatus = (typeof SETTLEMENT_STATUSES)[number];
 
-// How the money actually moved. "stripe" settlements are created pending and
-// only reach succeeded when a webhook says the charge cleared. "cash" ones
-// record a transfer that happened somewhere Squared cannot observe (Venmo,
-// notes, a bank app), so they are recorded already succeeded on the word of
-// the payer.
-export const SETTLEMENT_METHODS = ["stripe", "cash"] as const;
+// How the money actually moved, and so who vouches for it:
+//  - "stripe": created pending, and only a webhook moves it on. Card for old
+//    settlements, ACH bank transfer from now on, dev only.
+//  - "cash": the group's Trust mode. A payment Squared can't observe, recorded
+//    already succeeded on the payer's word. The stored name predates the
+//    mode's name and stays, because renaming it would rewrite history and
+//    break the old code while a deploy rolls out.
+//  - "payment_app": handed off to Venmo, Cash App or Zelle. The payer says
+//    it's sent; it only counts as paid once the payee confirms.
+export const SETTLEMENT_METHODS = ["stripe", "cash", "payment_app"] as const;
 export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number];
+
+export const PAYMENT_APPS = ["venmo", "cashapp", "zelle"] as const;
+export type PaymentApp = (typeof PAYMENT_APPS)[number];
+
+// How members of a group record a payment that happens outside Squared.
+// Trust and payment_app differ only in who vouches for it (the payer or the
+// payee), so a group picks one or neither, never both. ACH is a separate
+// switch because it can sit alongside either.
+export const MANUAL_SETTLEMENT_MODES = ["none", "trust", "payment_app"] as const;
+export type ManualSettlementMode = (typeof MANUAL_SETTLEMENT_MODES)[number];
 
 export const users = pgTable(
   "users",
@@ -53,6 +78,18 @@ export const users = pgTable(
     stripeOnboardingStatus: text("stripe_onboarding_status")
       .notNull()
       .default("not_started"),
+    // How this person gets paid through a payment app. All optional, all
+    // stored without the "@" or "$" a user might type. They are shown only
+    // to members of a group this user is in, and only while paying them
+    // (DECISIONS.md: handles are visible only in context).
+    venmoUsername: text("venmo_username"),
+    cashappCashtag: text("cashapp_cashtag"),
+    // Venmo's phone fallback, and a Zelle contact when no other is given.
+    phoneE164: text("phone_e164"),
+    // Whatever the user registered with Zelle: an email or a phone number.
+    // Never filled from the account email automatically.
+    zelleContact: text("zelle_contact"),
+    preferredPaymentApp: text("preferred_payment_app"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -62,19 +99,67 @@ export const users = pgTable(
       "users_onboarding_status_check",
       sql`${t.stripeOnboardingStatus} IN ('not_started', 'pending', 'active', 'restricted')`
     ),
+    // The same formats the API validates, so a value that slipped past it
+    // (or was written by hand) can't produce a broken payment link.
+    check(
+      "users_venmo_username_check",
+      sql`${t.venmoUsername} IS NULL OR ${t.venmoUsername} ~ '^[A-Za-z0-9_-]{5,30}$'`
+    ),
+    check(
+      "users_cashapp_cashtag_check",
+      sql`${t.cashappCashtag} IS NULL OR ${t.cashappCashtag} ~ '^[A-Za-z][A-Za-z0-9_]{0,19}$'`
+    ),
+    check(
+      "users_phone_e164_check",
+      sql`${t.phoneE164} IS NULL OR ${t.phoneE164} ~ '^[+][1-9][0-9]{7,14}$'`
+    ),
+    check(
+      "users_zelle_contact_check",
+      sql`${t.zelleContact} IS NULL OR char_length(${t.zelleContact}) BETWEEN 3 AND 254`
+    ),
+    check(
+      "users_preferred_payment_app_check",
+      sql`${t.preferredPaymentApp} IS NULL OR ${t.preferredPaymentApp} IN ('venmo', 'cashapp', 'zelle')`
+    ),
   ]
 );
 
-export const groups = pgTable("groups", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  name: text("name").notNull(),
-  createdBy: uuid("created_by")
-    .notNull()
-    .references(() => users.id),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const groups = pgTable(
+  "groups",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    name: text("name").notNull(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    // Two columns rather than an array of options, so the combinations that
+    // make no sense (Trust and Payment app together, or nothing at all) can't
+    // be stored. The defaults make every group that existed before this
+    // Trust-only, which is what those groups could already do without
+    // Stripe. New groups get Payment app from the create form, not from here.
+    manualSettlementMode: text("manual_settlement_mode").notNull().default("trust"),
+    achEnabled: boolean("ach_enabled").notNull().default(false),
+    // Archived: kept for reference under its own tab, read-only, restorable
+    // by its creator. Deleted: gone for every member. Both need everyone
+    // settled up first. Deleting is soft, because settlements are money
+    // records and never cascade (see settlements.group_id).
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      "groups_manual_settlement_mode_check",
+      sql`${t.manualSettlementMode} IN ('none', 'trust', 'payment_app')`
+    ),
+    check(
+      "groups_has_settlement_option_check",
+      sql`${t.manualSettlementMode} <> 'none' OR ${t.achEnabled}`
+    ),
+  ]
+);
 
 export const groupMembers = pgTable(
   "group_members",
@@ -281,7 +366,22 @@ export const settlements = pgTable(
     stripeCheckoutSessionId: text("stripe_checkout_session_id").unique(),
     stripePaymentIntentId: text("stripe_payment_intent_id").unique(),
     stripeTransferId: text("stripe_transfer_id").unique(),
+    // "us_bank_account" or "card", from the completed Checkout session, so
+    // history can say which a Stripe settlement was.
+    stripePaymentMethodType: text("stripe_payment_method_type"),
+    // ACH only: the fee the payer paid on top of the debt. amount_cents stays
+    // the debt alone, so balances never see the fee.
+    feeCents: integer("fee_cents"),
+    // Which app a payment_app settlement went through.
+    paymentApp: text("payment_app"),
     status: text("status").notNull().default("pending"),
+    // Who confirmed, declined or canceled a payment_app settlement, and when.
+    resolvedBy: uuid("resolved_by").references(() => users.id),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    declineReason: text("decline_reason"),
+    // When the payee was reminded about a payment still waiting for them.
+    // Set once, so the daily reminder job sends one reminder per payment.
+    reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -297,9 +397,92 @@ export const settlements = pgTable(
     check("settlements_distinct_parties_check", sql`${t.fromUser} <> ${t.toUser}`),
     check(
       "settlements_status_check",
-      sql`${t.status} IN ('pending', 'processing', 'succeeded', 'failed')`
+      sql`${t.status} IN ('pending', 'processing', 'succeeded', 'failed', 'awaiting_confirmation', 'declined', 'canceled', 'reversed')`
     ),
-    check("settlements_method_check", sql`${t.method} IN ('stripe', 'cash')`),
+    check(
+      "settlements_method_check",
+      sql`${t.method} IN ('stripe', 'cash', 'payment_app')`
+    ),
+    check(
+      "settlements_payment_app_check",
+      sql`${t.paymentApp} IS NULL OR ${t.paymentApp} IN ('venmo', 'cashapp', 'zelle')`
+    ),
+    // A payment_app settlement names its app, and nothing else does.
+    check(
+      "settlements_payment_app_matches_method_check",
+      sql`(${t.method} = 'payment_app') = (${t.paymentApp} IS NOT NULL)`
+    ),
+    check(
+      "settlements_fee_non_negative_check",
+      sql`${t.feeCents} IS NULL OR ${t.feeCents} >= 0`
+    ),
+    // Fees and payment method types only exist on Stripe payments.
+    check(
+      "settlements_stripe_fields_check",
+      sql`(${t.feeCents} IS NULL AND ${t.stripePaymentMethodType} IS NULL) OR ${t.method} = 'stripe'`
+    ),
+    // Each method has its own vocabulary of outcomes. Payee confirmation
+    // exists only for payment apps; reversal only for Stripe.
+    check(
+      "settlements_payment_app_status_check",
+      sql`${t.method} <> 'payment_app' OR ${t.status} IN ('awaiting_confirmation', 'succeeded', 'declined', 'canceled')`
+    ),
+    check(
+      "settlements_confirmation_statuses_check",
+      sql`${t.status} NOT IN ('awaiting_confirmation', 'declined', 'canceled') OR ${t.method} = 'payment_app'`
+    ),
+    check(
+      "settlements_reversed_check",
+      sql`${t.status} <> 'reversed' OR ${t.method} = 'stripe'`
+    ),
+    // A payment_app settlement is resolved exactly when it has left
+    // awaiting_confirmation, and the record says by whom and when.
+    check(
+      "settlements_resolution_check",
+      sql`(${t.resolvedBy} IS NULL) = (${t.resolvedAt} IS NULL)
+        AND (${t.resolvedAt} IS NULL OR ${t.method} = 'payment_app')
+        AND (${t.method} <> 'payment_app' OR (${t.status} = 'awaiting_confirmation') = (${t.resolvedAt} IS NULL))`
+    ),
+    check(
+      "settlements_decline_reason_check",
+      sql`${t.declineReason} IS NULL OR (${t.status} = 'declined' AND char_length(${t.declineReason}) <= 200)`
+    ),
+    // One unconfirmed payment-app claim per payer and payee in a group, so
+    // the payee's inbox stays readable and a payer can't pile up claims.
+    // Enforced here, not only in the route, so two concurrent requests can't
+    // both get through.
+    // The daily reminder job's query: payments still awaiting confirmation
+    // that haven't been reminded about.
+    index("settlements_awaiting_reminder_idx")
+      .on(t.createdAt)
+      .where(sql`${t.status} = 'awaiting_confirmation' AND ${t.reminderSentAt} IS NULL`),
+    uniqueIndex("settlements_one_open_payment_app_idx")
+      .on(t.groupId, t.fromUser, t.toUser)
+      .where(sql`${t.status} = 'awaiting_confirmation'`),
+  ]
+);
+
+// "Remind them": the last time someone asked a member to add a way to get
+// paid, per group and pair. Kept in the database rather than the in-process
+// rate limiter, because "once a day" has to hold across every serverless
+// instance, not just the one that happened to take the request.
+export const handleReminders = pgTable(
+  "handle_reminders",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    fromUser: uuid("from_user")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    toUser: uuid("to_user")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.fromUser, t.toUser] }),
+    check("handle_reminders_distinct_check", sql`${t.fromUser} <> ${t.toUser}`),
   ]
 );
 

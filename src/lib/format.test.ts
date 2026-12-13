@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countMoneyParts, formatCents, parseDollarsToCents, parseMoneySum } from "./format";
+import { countMoneyParts, formatCents, parseDollarsToCents, parseMoneySum, centsToDecimal } from "./format";
 
 describe("parseMoneySum", () => {
   it("adds up several amounts typed into one field", () => {
@@ -56,5 +56,31 @@ describe("formatCents", () => {
     expect(formatCents(5)).toBe("$0.05");
     expect(formatCents(2400)).toBe("$24.00");
     expect(formatCents(-2400)).toBe("-$24.00");
+  });
+});
+
+describe("centsToDecimal", () => {
+  it("formats cents as a bare decimal, with no symbol", () => {
+    expect(centsToDecimal(1)).toBe("0.01");
+    expect(centsToDecimal(10)).toBe("0.10");
+    expect(centsToDecimal(100)).toBe("1.00");
+    expect(centsToDecimal(1050)).toBe("10.50");
+    expect(centsToDecimal(99_999_999)).toBe("999999.99");
+  });
+
+  it("never goes through floating point", () => {
+    // 0.1 + 0.2 style errors would show up as 0.30000000000000004 or 0.29.
+    for (const cents of [29, 30, 57, 115, 1005, 12_345, 99_999_999]) {
+      const [dollars, frac] = centsToDecimal(cents).split(".");
+      expect(Number(dollars) * 100 + Number(frac)).toBe(cents);
+      expect(frac).toHaveLength(2);
+    }
+  });
+
+  it("refuses negative, fractional and unsafe values", () => {
+    expect(() => centsToDecimal(-1)).toThrow(RangeError);
+    expect(() => centsToDecimal(1.5)).toThrow(RangeError);
+    expect(() => centsToDecimal(Number.MAX_SAFE_INTEGER + 1)).toThrow(RangeError);
+    expect(() => centsToDecimal(Number.NaN)).toThrow(RangeError);
   });
 });

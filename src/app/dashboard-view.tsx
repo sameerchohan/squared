@@ -25,6 +25,8 @@ import {
 } from "@/components/icons";
 import { api, UnauthorizedError } from "@/lib/client";
 import { formatCents } from "@/lib/format";
+import type { SettlementOption } from "@/lib/settlement-modes";
+import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
 import type { Dashboard } from "@/server/group-data";
 
 type Me = {
@@ -39,6 +41,8 @@ type GroupSummary = {
   createdAt: string;
   memberCount: number;
   netCents: number;
+  awaitingMyConfirmation: number;
+  archivedAt: string | null;
 };
 
 /**
@@ -48,8 +52,11 @@ type GroupSummary = {
 export function DashboardView({
   initial,
   stripeReturn,
+  deletedName = null,
 }: {
   initial: Dashboard;
+  /** The name of a group just deleted, to say so once. */
+  deletedName?: string | null;
   /** Set when Stripe has just sent the user back from onboarding. */
   stripeReturn: "return" | "refresh" | null;
 }) {
@@ -57,6 +64,7 @@ export function DashboardView({
   const [me, setMe] = useState<Me | null>(initial.user);
   const [groups, setGroups] = useState<GroupSummary[] | null>(initial.groups);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"active" | "archived">("active");
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const [stripeNotice, setStripeNotice] = useState<string | null>(
@@ -129,6 +137,11 @@ export function DashboardView({
     };
   }, [reloadKey, router]);
 
+  const activeGroups = (groups ?? []).filter((g) => !g.archivedAt);
+  const archivedGroups = (groups ?? []).filter((g) => g.archivedAt);
+  const shownGroups = tab === "archived" && archivedGroups.length > 0 ? archivedGroups : activeGroups;
+  const toConfirm = (groups ?? []).reduce((sum, g) => sum + (g.awaitingMyConfirmation ?? 0), 0);
+
   const totals = useMemo(() => {
     const owed = (groups ?? [])
       .filter((g) => g.netCents > 0)
@@ -159,6 +172,7 @@ export function DashboardView({
   return (
     <AppShell
       user={me}
+      features={initial.features}
       hero={
         <div className="animate-in">
           <p className="eyebrow text-[var(--on-masthead-muted)]">Overview</p>
@@ -201,20 +215,71 @@ export function DashboardView({
             <Alert tone="warning">{stripeNotice}</Alert>
           </div>
         )}
-        <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
+        {initial.features.stripePayments && (
+          <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
+        )}
 
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
             <CardHeader title="Your groups" description="Balance shown is your position in each." />
-            {groups.length === 0 ? (
+            {toConfirm > 0 && (
+              <p className="border-b border-[var(--border)] bg-[var(--warning-subtle)] px-5 py-2.5 text-[13px] font-medium text-[var(--warning)]">
+                {toConfirm === 1 ? "1 payment to confirm" : `${toConfirm} payments to confirm`}
+              </p>
+            )}
+            {deletedName && (
+              <p role="status" className="border-b border-[var(--border)] px-5 py-2.5 text-[13px] text-[var(--text-muted)]">
+                Deleted {deletedName}.
+              </p>
+            )}
+            {archivedGroups.length > 0 && (
+              <div role="tablist" aria-label="Which groups" className="flex gap-1 border-b border-[var(--border)] px-3 pt-2">
+                {(["active", "archived"] as const).map((t) => (
+                  <button
+                    key={t}
+                    role="tab"
+                    id={`tab-${t}`}
+                    aria-selected={tab === t}
+                    aria-controls="group-list"
+                    tabIndex={tab === t ? 0 : -1}
+                    onClick={() => setTab(t)}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                        const next = tab === "active" ? "archived" : "active";
+                        setTab(next);
+                        document.getElementById(`tab-${next}`)?.focus();
+                      }
+                    }}
+                    className={cx(
+                      "-mb-px min-h-11 cursor-pointer border-b-2 px-3 text-[14px] font-medium transition-colors duration-150",
+                      tab === t
+                        ? "border-[var(--brand)] text-[var(--text)]"
+                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                    )}
+                  >
+                    {t === "active" ? `Active (${activeGroups.length})` : `Archived (${archivedGroups.length})`}
+                  </button>
+                ))}
+              </div>
+            )}
+            {shownGroups.length === 0 ? (
               <EmptyState
                 icon={<UsersIcon className="h-5 w-5" />}
-                title="No groups yet"
-                description="A group is where you and your friends log shared expenses. Create your first one to get started."
+                title={archivedGroups.length > 0 ? "No active groups" : "No groups yet"}
+                description={
+                  archivedGroups.length > 0
+                    ? "Your other groups are under Archived. Create a new one to start tracking again."
+                    : "A group is where you and your friends log shared expenses. Create your first one to get started."
+                }
               />
             ) : (
-              <ul className="divide-y divide-[var(--border)]">
-                {groups.map((g) => (
+              <ul
+                id="group-list"
+                role={archivedGroups.length > 0 ? "tabpanel" : undefined}
+                aria-labelledby={archivedGroups.length > 0 ? `tab-${tab}` : undefined}
+                className="divide-y divide-[var(--border)]"
+              >
+                {shownGroups.map((g) => (
                   <li key={g.id}>
                     <Link
                       href={`/groups/${g.id}`}
@@ -232,7 +297,16 @@ export function DashboardView({
                         )}
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[15px] font-medium">{g.name}</p>
+                        <p className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-[15px] font-medium">{g.name}</span>
+                          {g.awaitingMyConfirmation > 0 && (
+                            <span className="shrink-0">
+                              <Badge tone="warning">
+                                {g.awaitingMyConfirmation} to confirm
+                              </Badge>
+                            </span>
+                          )}
+                        </p>
                         <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
                           <UsersIcon className="h-3.5 w-3.5" />
                           {g.memberCount} member{g.memberCount === 1 ? "" : "s"}
@@ -267,15 +341,24 @@ export function DashboardView({
             )}
           </Card>
 
-          <CreateGroupCard onCreated={reload} />
+          <CreateGroupCard onCreated={reload} stripeAvailable={initial.features.stripePayments} />
         </div>
       </div>
     </AppShell>
   );
 }
 
-function CreateGroupCard({ onCreated }: { onCreated: () => void }) {
+function CreateGroupCard({
+  onCreated,
+  stripeAvailable,
+}: {
+  onCreated: () => void;
+  stripeAvailable: boolean;
+}) {
   const [name, setName] = useState("");
+  // Payment app by default: real money through apps people already use,
+  // confirmed by whoever it was sent to.
+  const [options, setOptions] = useState<SettlementOption[]>(["payment_app"]);
   const [fieldError, setFieldError] = useState<string | undefined>();
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -291,8 +374,12 @@ function CreateGroupCard({ onCreated }: { onCreated: () => void }) {
     setFieldError(undefined);
     setSubmitting(true);
     try {
-      await api("/api/groups", { method: "POST", body: { name: name.trim() } });
+      await api("/api/groups", {
+        method: "POST",
+        body: { name: name.trim(), settlementOptions: options },
+      });
       setName("");
+      setOptions(["payment_app"]);
       onCreated();
       setJustCreated(true);
       setTimeout(() => setJustCreated(false), 2500);
@@ -330,6 +417,7 @@ function CreateGroupCard({ onCreated }: { onCreated: () => void }) {
             />
           )}
         </Field>
+        <SettlementOptionsPicker value={options} onChange={setOptions} stripeAvailable={stripeAvailable} />
         <Button type="submit" loading={submitting} className="w-full">
           <PlusIcon className="h-4 w-4" />
           Create group

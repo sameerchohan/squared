@@ -14,12 +14,78 @@ No float ever touches a monetary value. Splitting $100 three ways cannot be done
 ### The database enforces the invariants, not just the app
 `CHECK` constraints on amount signs and every enum-shaped column; `UNIQUE` on all Stripe object ids. If the application logic above it ever fails, the database still refuses a double-recorded charge or a negative expense.
 
+### A group's settle-up options are two columns, not a list
+A group stores `manual_settlement_mode` (`none`, `trust` or `payment_app`) and `ach_enabled`, not an array of chosen options. The invalid combinations then can't be written at all: Trust and Payment app together has no column value, and "nothing" is refused by `CHECK (manual_settlement_mode <> 'none' OR ach_enabled)`. Every group that existed before gets the defaults, `trust` and `false`, which is exactly what those groups could already do without Stripe.
+
+**Rejected:** a `text[]` of options with a check over its contents. It can express the same rules, but only by listing every forbidden combination, and the next option added would have to be checked against all of them.
+
+### Payment apps are confirmed by the payee, Trust by the payer, and a group picks one
+Squared can't see a Venmo, Cash App or Zelle payment; none of them has a public API for it. So someone has to vouch for it. With Trust, the payer marks it paid and it counts immediately (stored as `method = 'cash'`, its original name, so history and the old code keep working). With Payment app, the payer says it's sent and it only becomes `succeeded` when the payee taps "Got it". The person who'd be out of pocket if it never arrived is the one who confirms.
+
+A group can't have both, because then the same payment has two possible answers to "who says this happened", and a payer could pick whichever skips the other person. ACH sits alongside either, because Stripe confirms it, not a member.
+
+### Venmo links: the username link first, the phone scheme as a fallback
+For a recipient with a Venmo username, the hand-off is `https://venmo.com/{username}?txn=pay&amount=…&note=…`. It's a universal link: on a phone with Venmo it opens the app, anywhere else it opens venmo.com, so one link works on every device.
+
+Without a username but with a US phone number, it falls back to `venmo://paycharge?recipients={ten digits}…`. Venmo doesn't document phone numbers as recipients, so the option is marked best effort, the UI tells the payer to search by name if Venmo can't find the person, and it's only offered on touch devices, since an app scheme does nothing in a desktop browser. Cash App's link carries the amount but no note. Zelle has no link at all, because it lives inside each bank's app, so the payer gets the contact and amount to copy. The account email is never used as a Zelle fallback: Zelle works with whatever the person registered, which may not be the address they signed up with.
+
+The note reads `Squared · {group}`, cut to 140 characters by code point so an emoji is never split, with control characters removed before encoding.
+
+### A payment awaiting confirmation holds the debt, and only one per pair
+`awaiting_confirmation` counts against the balance the moment the payer says it's sent, as a pending Stripe payment already did. Otherwise the payer would still see the debt and could pay it twice before the payee checks Venmo. If the payee declines, or the payer cancels, the settlement moves to a released status and the debt comes back.
+
+Which statuses count is defined once (`RELEASED_SETTLEMENT_STATUSES` and `COUNTING_SETTLEMENT_STATUSES` in [`settlement-rules.ts`](../src/lib/settlement-rules.ts)), with a test that fails if a new status isn't placed in exactly one list, and one Drizzle filter that every balance query uses.
+
+A partial unique index allows one open claim per payer, payee and group (`WHERE status = 'awaiting_confirmation'`). It keeps the payee's list of things to confirm short, stops a payer piling up claims, and, being in the database, holds under concurrent requests: a test opens two transactions and shows the second insert waits and is refused.
+
+### Payment handles are visible only in context
+Venmo usernames, cashtags, phone numbers and Zelle contacts are personal. They are never returned by a list or overview endpoint, not even a user's own, and are only sent to a member who is paying that person, for that payment: the pay dialog's options (`/pay-options`) and the hand-off answer only someone who owes the recipient, for at most what they owe, and the payee's Venmo request only exists for a real debt. Everywhere else a member's apps are yes/no flags (`availableApps`), computed in SQL so the handle never leaves the database. A test calls every read endpoint as payer, payee and outsider and searches the whole response for each handle value and field name, so a new field that leaks one fails however it's named.
+
+The database checks each handle's format too, so a value written outside the API can't produce a broken or misleading payment link.
+
+### Reminders: once a day per pair, and once per payment
+Two kinds of email nudge people. "Remind them" asks a member with no way to get paid to add one; only someone who owes them can send it, and at most once a day per pair. The limit lives in a `handle_reminders` row updated by a single `INSERT … ON CONFLICT DO UPDATE … WHERE last_sent_at < now() - 1 day`, so it holds across every serverless instance and two simultaneous taps can't both send. The in-process rate limiter couldn't promise either.
+
+The daily job (`/api/cron/confirm-reminders`, Vercel Cron) emails each payee once about a payment-app payment still unconfirmed after three days. It marks the payment `reminder_sent_at` in the same statement that selects it, before sending, with `FOR UPDATE SKIP LOCKED` so overlapping runs never pick the same row. A failed email isn't retried: a missed nudge costs less than a duplicate, and the payment is still on the payee's group page. The route needs `CRON_SECRET`, which Vercel sends as a bearer token; without it configured, it refuses to run rather than becoming an open endpoint that sends email. Vercel only runs crons on production deployments, so on dev it's exercised by calling the route with the dev secret.
+
+### Browser tests run on a phone and a desktop, in both themes
+Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
+
+Payment apps are never really opened: navigation to Venmo, Cash App or Stripe is answered locally, and the test asserts where the app was sent.
+
 ### `settlements.group_id` does not cascade
 Every other foreign key cascades. This one deliberately does not: settlements are money-movement records and must survive an attempt to delete their group. The consequence is that a group with payment history cannot be hard-deleted, which is the correct outcome.
+
+### Archiving and deleting a group: creator only, settled only, deletion is soft
+The creator gets one dialog with two choices. **Move to archive** keeps the group for reference under its own Archived tab, for every member: readable, but every write route refuses it (`requireWritableGroupMember`), and the creator can restore it. **Confirm delete** removes it for everyone: `groups.deleted_at` is set and `requireGroupMember` answers 404 for it, so every route behaves as if it never existed, while its settlements stay as records.
+
+Both need everyone at zero and no payment in flight, checked under the same per-group advisory lock that starting a payment takes, so closing a group can never hide a debt. The payment route re-checks for an archived group inside that lock too. Adding an expense doesn't take the lock, so an expense saved in the same instant as an archive could land in it; that leaves a visible balance in a restorable group rather than a lost one, and isn't worth serializing every expense for.
+
+**Rejected:** hard delete with cascades, which would erase payment history; and archiving per person, which leaves the group active for everyone else and isn't what "delete" means to the person asking.
 
 ---
 
 ## Payments
+
+### Real settlements hand off to licensed apps; Stripe stays in test mode on dev
+Moving money from one friend to another is peer-to-peer money transmission. It is on Stripe's restricted-businesses list, and doing it for real needs money transmitter licensing this project does not have. So Squared does what Splitwise does in the US: it records the debt and hands the payment off to an app that is licensed to move it (Venmo, Cash App, Zelle), or takes the payer's word that it was paid.
+
+The Stripe Connect flow stays, on the dev deployment only and in test mode only, because it is the part that shows the payment engineering: destination charges, asynchronous webhooks, idempotency. Prod has `STRIPE_PAYMENTS_ENABLED` unset and no Stripe keys, every Stripe path checks that one flag (`src/server/features.ts`), and the webhook route answers 404.
+
+**Rejected:** keeping Stripe on prod in test mode. A test-mode checkout on the real app invites someone to think they paid a friend.
+
+### Dev and prod share one Stripe test account, for now
+Dev uses the same test-mode account as prod rather than its own sandbox. Every endpoint in an account receives every event, so prod's webhook will also see dev's test events. That is harmless: the handlers find rows by Checkout session or connected-account id, dev's ids match nothing in prod's database, and the event is recorded and ignored. Prod's Stripe keys and endpoints are removed when settlement modes reach prod, after which dev is the only consumer.
+
+**Rejected:** a separate sandbox now. It isolates logs cleanly but means another set of keys and endpoints to manage, for an overlap that ends in one release.
+
+### `sk_live_` is refused in code, everywhere
+`getStripe()` throws on a key starting `sk_live_` or `rk_live_`, in every environment, not just dev. The rule above is a policy, and a policy kept only in a checklist fails the first time someone pastes the wrong key into the right field. In code it can't be skipped, and a unit test keeps it there.
+
+### Disputes and returns reverse a settlement; on dev the platform absorbs the loss
+An ACH debit can be returned, and any payment disputed, after Stripe has reported it succeeded. `charge.dispute.created` moves the settlement to `reversed`, a released status, so the debt reappears in the group's balances and the payer owes it again. The warning logged carries the settlement id and nothing else.
+
+By then the money has already been transferred to the recipient, and Stripe debits the dispute from the platform's balance. On dev, in test mode, the platform simply absorbs that. A real product would hold a reserve against returns, and on a lost dispute call `transfers.createReversal` to pull the amount back from the recipient's connected account, at the cost of their balance going negative if they had already paid it out.
 
 ### Destination charges, not direct charges
 The payer's PaymentIntent is created on the platform account with `transfer_data.destination` routing funds to the recipient's connected account. The platform is merchant of record: it appears on receipts and owns refunds and disputes.
@@ -36,8 +102,12 @@ Stripe now steers new Connect integrations to `POST /v2/core/accounts`. Probing 
 
 Staying on stable v1 (via the Accounts v1 support setting) because preview APIs change without notice, and the webhook idempotency and onboarding state machine — the most carefully tested parts of this project — are built on v1's event model. Rebuilding proven logic against an API that can shift underneath it is the wrong trade for something meant to keep working.
 
-### The platform absorbs Stripe's fee
-No `application_fee_amount` is set, so the recipient receives the full amount and the platform pays ~2.9% + 30¢. Deliberate for a portfolio project with no real settlements. For anything real, a payer-side surcharge is the option that preserves the app's core invariant — *you're owed $50, you get $50* — where `on_behalf_of` would quietly break it.
+### The payer pays the bank-transfer fee
+ACH settlements (dev only) charge the payer the debt plus Stripe's fee, and the fee goes to the platform as `application_fee_amount`. Stripe takes 0.8% of the charged amount, capped at $5, so the fee can't simply be 0.8% of the debt: Stripe takes its cut of the *total*. [`ach-fee.ts`](../src/lib/ach-fee.ts) finds the smallest total where `total − fee(total) ≥ debt`, in integer cents, so the recipient receives exactly what they're owed. On a $60 debt that's $60.49. A test sweeps every debt from 1¢ to $700 and a spread up to the maximum, checking the total covers the debt and one cent less wouldn't.
+
+`amount_cents` stays the debt alone and the fee is stored separately in `fee_cents`, so balances never see it and history shows what was owed.
+
+**Previously, and why it changed:** for card payments no `application_fee_amount` was set, so the platform paid ~2.9% + 30¢ and the recipient got the full amount. That was fine for a portfolio project with no real settlements. The same note said a payer-side surcharge was the right fix for anything real, because it keeps the core invariant (*you're owed $50, you get $50*), where `on_behalf_of` would quietly break it. Bank transfers are that fix.
 
 ### A payment made outside the app is recorded, not simulated
 Settling only through Stripe is correct for a product that moves money, and wrong for the case where the money already moved: friends who paid each other in cash have a real, settled debt the app would otherwise keep insisting is open.
@@ -72,7 +142,7 @@ Balance validation reads state and then writes, which is a race: two tabs could 
 Letting any member delete would mean a debtor could quietly erase what they owe. Tying the record to whoever actually spent the money keeps the ledger honest.
 
 ### Members carrying a balance cannot be removed
-Removing a debtor would destroy the record of what they owe; removing a creditor would destroy what the group owes them. A member who paid for any expense also cannot be removed, because `expenses.paid_by` has no cascade and the reference would be orphaned. The rule lives in a [pure module](../src/lib/membership-rules.ts) with its own tests, and the route calls that module — a tested rule that production does not use proves nothing.
+Removing a debtor would destroy the record of what they owe; removing a creditor would destroy what the group owes them. A member with a payment-app settlement still awaiting confirmation, as payer or payee, can't leave or be removed either: their balance reads zero, but nobody has confirmed the money arrived, and removing them would leave a claim no one could resolve. The check and the delete run under the same per-group advisory lock as settlement creation, so a payment can't be recorded in between. A member who paid for any expense also cannot be removed, because `expenses.paid_by` has no cascade and the reference would be orphaned. The rule lives in a [pure module](../src/lib/membership-rules.ts) with its own tests, and the route calls that module — a tested rule that production does not use proves nothing.
 
 ---
 
@@ -86,6 +156,20 @@ A NAT gateway costs ~$32/month and buys network *topology*, not access control �
 
 ### The connection pool is constructed lazily
 `new Pool()` does not open sockets — pg connects on first query — so the module imports without credentials and `next build` and CI need no placeholder secrets. A missing `DATABASE_URL` surfaces through the health check, which is the right place for it.
+
+### Dev has its own database, and only its branch migrates it
+On Vercel every Preview deployment gets the project's general Preview variables, and those point at the production database. Dev is a Preview deployment of the `dev` branch with its own `DATABASE_URL` scoped to that branch, pointing at a Neon branch with no real user data.
+
+The deploy script migrates production on production builds, and dev only on a Preview build of `dev` with `APP_ENV=dev`. It refuses a dev migration whose database host is production's (from `PROD_DATABASE_HOST`, or the Neon integration's own host variable), and refuses when it can't tell which host is production, because a missing branch-scoped variable would otherwise fall back to the production one silently.
+
+**Rejected:** a second Vercel project for dev. It isolates the variables just as well, but a branch-scoped Preview keeps one project, one build configuration and one place to look.
+
+### Preview deployments are public
+Vercel puts preview deployments behind a Vercel login by default, and that covered dev's custom domain too. It is turned off: dev has to be reachable by test users who don't have Vercel accounts, by phones running the payment-app checks, and by Stripe's webhooks.
+
+That is only safe because of the entry above. No preview has the production database URL or the production session secret, so the worst a public preview exposes is dev's seeded demo data.
+
+**Rejected:** keeping the login and handing out bypass links. Every tester and every webhook would need the secret, and it would end up in URLs anyway.
 
 ### Migrations run as a separate one-off task
 With several tasks starting at once, migrating at boot means every task races to apply the same DDL. As a distinct step the deploy fails loudly on a bad migration instead of half-migrating under load.

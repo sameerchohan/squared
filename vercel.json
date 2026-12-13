@@ -1,5 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "node scripts/migrate-on-deploy.mjs && npm run build"
+  "buildCommand": "node scripts/migrate-on-deploy.mjs && npm run build",
+  "crons": [
+    {
+      "path": "/api/cron/confirm-reminders",
+      "schedule": "0 16 * * *"
+    }
+  ]
 }

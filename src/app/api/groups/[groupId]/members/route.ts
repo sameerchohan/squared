@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { groupMembers, users } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 
 const addMemberSchema = z.object({
@@ -14,7 +14,7 @@ export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/members">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
 
     const { email } = addMemberSchema.parse(await req.json());
 

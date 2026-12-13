@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiHandler, isMalformedValue, isUniqueViolation, pgErrorCode } from "./errors";
+import { ApiError, apiHandler, isMalformedValue, isUniqueViolation, pgErrorCode } from "./errors";
 
 // The shape drizzle-orm actually throws: its own error, the driver's inside.
 function drizzleWrapped(code: string) {
@@ -42,5 +42,30 @@ describe("apiHandler", () => {
     });
     const res = await handler(new Request("http://x"), {});
     expect(res.status).toBe(404);
+  });
+});
+
+describe("ApiError details", () => {
+  it("sends details beside the message", async () => {
+    const handler = apiHandler(async () => {
+      throw new ApiError(409, "Already open", { settlementId: "abc" });
+    });
+    const res = await handler(new Request("http://test/"), {});
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Already open", settlementId: "abc" });
+  });
+
+  it("never lets details overwrite the message", async () => {
+    const handler = apiHandler(async () => {
+      throw new ApiError(400, "Real reason", { error: "spoofed" });
+    });
+    expect(await (await handler(new Request("http://test/"), {})).json()).toEqual({ error: "Real reason" });
+  });
+
+  it("sends only the message when there are no details", async () => {
+    const handler = apiHandler(async () => {
+      throw new ApiError(403, "No");
+    });
+    expect(await (await handler(new Request("http://test/"), {})).json()).toEqual({ error: "No" });
   });
 });

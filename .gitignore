@@ -45,3 +45,8 @@ crash.log
 .vercel
 .env.trip
 .env*
+
+# Playwright output
+/test-results/
+/playwright-report/
+/e2e/.screens/

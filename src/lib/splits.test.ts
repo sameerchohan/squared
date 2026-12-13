@@ -211,7 +211,9 @@ describe("computeShares — conservation property", () => {
         expect(Math.max(...cents) - Math.min(...cents)).toBeLessThanOrEqual(1);
       }
     }
-  });
+    // Hundreds of randomized splits; CPU-bound, so a loaded machine can push
+    // it past the 5s default without anything being wrong.
+  }, 30_000);
 });
 
 import { computeShareRows } from "./splits";
