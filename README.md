@@ -221,7 +221,7 @@ That exercise found six failures a clean plan had never surfaced — a certifica
 Two documents cover the parts a README shouldn't carry:
 
 - **[Decision record](docs/DECISIONS.md)** — why the project is built this way, including the options rejected: destination charges over direct charges, Express over Custom accounts, stable Stripe v1 over the v2 preview, greedy debt simplification and where it stops being optimal, and the NAT gateway as a cost/topology trade rather than a default.
-- **[Engineering log](docs/ENGINEERING-LOG.md)** — forty-two bugs, how each was diagnosed, and what it changed. Several were only findable by running against real Postgres, real AWS, and real Stripe; all of them would have passed a code review. The last seven come from the day this infrastructure was first actually applied.
+- **[Engineering log](docs/ENGINEERING-LOG.md)** — forty-three bugs, how each was diagnosed, and what it changed. Several were only findable by running against real Postgres, real AWS, and real Stripe; all of them would have passed a code review. The last seven come from the day this infrastructure was first actually applied.
 
 ---
 

@@ -567,3 +567,15 @@ The same check showed one thing working that wasn't expected to need the lock: t
 **Fix.** With Sameer's approval, that one row was marked `succeeded` on prod, guarded by its id, method, status and missing session so it couldn't touch anything else; the query then showed none left. The seed now creates it as paid.
 
 **Lesson.** Seed data is part of the product's state. When a feature is switched off, check that nothing seeded still depends on it.
+
+---
+
+## 43. Every push to dev showed a failing CI run, unnoticed for a day
+
+**Symptom.** Opening the release PR from `dev` to `main`, its checks listed one `terraform-plan` failure: "Not authorized to perform sts:AssumeRoleWithWebIdentity". It came from the push run on `dev`, not the PR run. The history showed the same failure on all twelve pushes to `dev` since the branch was created.
+
+**Diagnosis.** Phase 1 added `dev` to the branches whose pushes run CI. The `terraform-plan` job assumes an AWS role through GitHub OIDC, and that role's trust policy accepts only pull requests and pushes to `main`. So every merge into `dev` produced a red run. Every other job passed, and every PR's own checks were green, which is what was being watched, so nobody saw it.
+
+**Fix.** `terraform-plan` now runs on pull requests from this repository and on pushes to `main`, and is skipped on pushes to `dev`. Nothing loses coverage: every change is planned on its PR into `dev` and again on the release PR into `main`. The AWS trust policy stays as narrow as it was.
+
+**Lesson.** A pipeline has more than one trigger. After changing when CI runs, watch the runs it newly creates, not only the PR checks already being watched.
