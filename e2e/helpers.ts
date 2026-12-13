@@ -1,0 +1,97 @@
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+
+let n = 0;
+const run = Date.now().toString(36);
+
+export type Person = { name: string; email: string; id: string; context: BrowserContext; page: Page };
+
+/**
+ * A signed-up person in their own browser context, as if on their own device.
+ * Each gets a distinct x-forwarded-for, because the sign-up limit is per IP
+ * and a test run signs up dozens of people from one machine.
+ */
+export async function person(browser: Browser, name: string): Promise<Person> {
+  // The current project's device, viewport and colour scheme, which a context
+  // made by hand doesn't otherwise get.
+  const info = test.info();
+  const { viewport, colorScheme, isMobile, hasTouch, userAgent, deviceScaleFactor } = info.project.use;
+  const projectOptions = { viewport, colorScheme, isMobile, hasTouch, userAgent, deviceScaleFactor, baseURL: info.config.projects[0].use.baseURL ?? process.env.E2E_BASE_URL ?? "http://localhost:3100" };
+  n += 1;
+  const ip = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${n % 250}`;
+  const context = await browser.newContext({ ...projectOptions, extraHTTPHeaders: { "x-forwarded-for": ip } });
+  // External payment apps are never really opened: any navigation to them is
+  // answered locally, so the test can see where the app was sent.
+  for (const host of ["https://venmo.com/**", "https://cash.app/**", "https://checkout.stripe.com/**"]) {
+    await context.route(host, (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external app</title>" }));
+  }
+  const email = `e2e-${run}-${n}@squared.test`;
+  const res = await context.request.post("/api/auth/register", { data: { email, name, password: "e2e-password-123" } });
+  expect(res.status(), await res.text()).toBe(201);
+  const { user } = await res.json();
+  const page = await context.newPage();
+  return { name, email, id: user.id, context, page };
+}
+
+export async function api(p: Person, path: string, body?: unknown, method?: string) {
+  const res = await p.context.request.fetch(path, {
+    method: method ?? (body === undefined ? "GET" : "POST"),
+    data: body,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok()) throw new Error(`${method ?? "POST"} ${path} -> ${res.status()}: ${JSON.stringify(json)}`);
+  return json;
+}
+
+/** A group where each of `debtors` owes the owner `eachCents` + 60¢, padded with small expenses so the page scrolls. */
+export async function groupWithDebt(owner: Person, debtors: Person[], opts: { options?: string[]; eachCents?: number; name?: string } = {}) {
+  const { group } = await api(owner, "/api/groups", { name: opts.name ?? `E2E ${run}`, settlementOptions: opts.options ?? ["payment_app"] });
+  for (const d of debtors) await api(owner, `/api/groups/${group.id}/members`, { email: d.email });
+  const each = opts.eachCents ?? 2000;
+  const everyone = [owner, ...debtors];
+  await api(owner, `/api/groups/${group.id}/expenses`, {
+    description: "Dinner",
+    amountCents: each * everyone.length,
+    split: { type: "exact", shares: everyone.map((p) => ({ userId: p.id, amountCents: each })) },
+  });
+  // Enough history that the page is long, so dialogs get opened scrolled down.
+  for (let i = 0; i < 6; i++) {
+    await api(owner, `/api/groups/${group.id}/expenses`, {
+      description: `Even split ${i + 1}`,
+      amountCents: 10 * everyone.length,
+      split: { type: "exact", shares: everyone.map((p) => ({ userId: p.id, amountCents: 10 })) },
+    });
+  }
+  return group as { id: string; name: string };
+}
+
+export async function setHandles(p: Person, handles: Record<string, string | null>) {
+  return api(p, "/api/me/payment-handles", handles, "PATCH");
+}
+
+/** The whole element is on screen, not merely in the DOM. */
+export async function expectFullyVisible(page: Page, locator: Locator) {
+  await expect(locator).toBeVisible();
+  // Measure where it comes to rest: a phone sheet rises 16px into place, and
+  // a box taken mid-animation would fail a sheet that ends up fine, or pass
+  // one that doesn't.
+  await locator.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const box = await locator.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(box, "element has no box").not.toBeNull();
+  expect(box!.y, "top edge is above the screen").toBeGreaterThanOrEqual(-1);
+  expect(box!.x, "left edge is off screen").toBeGreaterThanOrEqual(-1);
+  expect(box!.y + box!.height, "bottom edge is below the screen").toBeLessThanOrEqual(viewport.height + 1);
+  expect(box!.x + box!.width, "right edge is off screen").toBeLessThanOrEqual(viewport.width + 1);
+}
+
+/** The page has been scrolled well down, the condition that once broke every dialog. */
+export async function scrollDown(page: Page) {
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+}
+
+/** No horizontal scrolling: nothing pushed past the edge of a phone screen. */
+export async function expectNoSideways(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "page scrolls sideways").toBeLessThanOrEqual(1);
+}

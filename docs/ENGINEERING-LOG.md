@@ -543,3 +543,15 @@ To check the rewrite, the previous production build and the new one were run sid
 The same check showed one thing working that wasn't expected to need the lock: two simultaneous payment-app claims for the same pair are refused even without it, because the partial unique index makes the second insert wait on the first's uncommitted row. That test is kept as evidence the index holds on its own.
 
 **Lesson.** A concurrency test that passes isn't evidence until it has been seen to fail without the thing it protects. Forcing the overlap and asking the database who is waiting makes it deterministic.
+
+---
+
+## 41. Every dialog with a field in it lost focus on each keystroke
+
+**Symptom.** A component test typed "60.01" into the new pay dialog's amount field and the field held "6". The end-to-end tests had passed, because Playwright's `fill()` sets the whole value in one event.
+
+**Diagnosis.** `Dialog` registered its keyboard handler and its open-time focus in an effect that depended on `onClose`. Callers pass `onClose` inline, which is a new function on every render. The new pay, Trust and bank dialogs keep the amount in the same component that renders the dialog, so each keystroke re-rendered it, changed `onClose`, re-ran the effect, and the effect's cleanup sent focus back to the button that opened the dialog before the panel took it again. Only the first character ever reached the field. Older dialogs escaped only because their fields kept their state inside a child component, so the dialog's parent didn't re-render while someone typed.
+
+**Fix.** `Dialog` keeps the latest `onClose` in a ref and reads it when Escape is pressed, so the effect depends only on whether the dialog is open. A dialog regression test types through a re-rendering parent; it fails on the old `Dialog` and passes on the new one. The end-to-end tests now type amounts one key at a time, and they too fail with the old `Dialog` on both phone and desktop.
+
+**Lesson.** An effect that manages focus must not depend on a callback prop. And a test that sets a field's value in one go isn't testing typing.

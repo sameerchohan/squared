@@ -215,3 +215,39 @@ describe("Dialog", () => {
     expect(dialog.parentElement?.parentElement).toBe(document.body);
   });
 });
+
+describe("typing inside a dialog whose parent re-renders", () => {
+  // Regression: the dialog's focus effect depended on onClose, and a parent
+  // that holds the field's state passes a new inline onClose on every
+  // render. Each keystroke re-rendered the parent, re-ran the effect, and
+  // sent focus back to the trigger and then the panel, so only the first
+  // character ever landed. fill()-style tests set the value in one event
+  // and never saw it.
+  function TypingHarness() {
+    const [open, setOpen] = useState(false);
+    const [value, setValue] = useState("");
+    return (
+      <div>
+        <button onClick={() => setOpen(true)}>Open typing</button>
+        <Dialog open={open} onClose={() => setOpen(false)} title="Pay someone">
+          <label>
+            Amount
+            <input value={value} onChange={(e) => setValue(e.target.value)} />
+          </label>
+        </Dialog>
+      </div>
+    );
+  }
+
+  it("keeps focus in the field across keystrokes", async () => {
+    render(<TypingHarness />);
+    await userEvent.click(screen.getByRole("button", { name: "Open typing" }));
+    const field = await screen.findByLabelText("Amount");
+    // Let the dialog's own open-time focus happen first.
+    await new Promise((r) => setTimeout(r, 50));
+    await userEvent.click(field);
+    await userEvent.type(field, "60.01");
+    expect(field).toHaveValue("60.01");
+    expect(field).toHaveFocus();
+  });
+});
