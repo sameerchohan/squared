@@ -166,6 +166,9 @@ test("a recipient with no way to get paid: the payer is told, the payee is promp
   await blair.page.goto(`/groups/${group.id}`);
   await expect(blair.page.getByText("Alex hasn't added a way to get paid yet.")).toBeVisible();
   await expect(blair.page.getByRole("button", { name: "Pay with an app" })).toBeDisabled();
+  await blair.page.getByRole("button", { name: "Remind them" }).click();
+  await expect(blair.page.getByRole("status")).toContainText("We've emailed Alex to add how they get paid.");
+  await expect(blair.page.getByRole("button", { name: "Remind them" })).toHaveCount(0);
 
   const page = alex.page;
   await page.goto(`/groups/${group.id}`);

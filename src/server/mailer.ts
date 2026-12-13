@@ -189,3 +189,57 @@ export async function sendPaymentDeclinedEmail(params: {
     logLabel: `payment-declined settlement=${params.settlementId}`,
   });
 }
+
+/** To someone with no way to get paid: a member who owes them wants to pay. */
+export async function sendHandleReminderEmail(params: {
+  to: string;
+  recipientName: string;
+  payerName: string;
+  groupName: string;
+  accountUrl: string;
+  logLabel: string;
+}): Promise<void> {
+  const { text, html } = plainEmail(
+    [
+      `Hi ${params.recipientName},`,
+      `${params.payerName} wants to pay you back in ${params.groupName}, but you haven't added a way to get paid yet.`,
+      "Add your Venmo, Cash App or Zelle in Squared. Only people in your groups see it, and only when they're paying you.",
+    ],
+    { href: params.accountUrl, label: "Add how you get paid" }
+  );
+  await sendEmail({
+    to: params.to,
+    subject: `${params.payerName} wants to pay you: add how you get paid`,
+    text,
+    html,
+    logLabel: params.logLabel,
+  });
+}
+
+/** To a payee who still hasn't confirmed a payment, once, after a few days. */
+export async function sendConfirmReminderEmail(params: {
+  to: string;
+  payeeName: string;
+  payerName: string;
+  amount: string;
+  appName: string;
+  groupName: string;
+  groupUrl: string;
+  settlementId: string;
+}): Promise<void> {
+  const { text, html } = plainEmail(
+    [
+      `Hi ${params.payeeName},`,
+      `A few days ago ${params.payerName} said they sent you ${params.amount} on ${params.appName} for ${params.groupName}. It's still waiting for you.`,
+      `If it's in your ${params.appName}, tap Got it. If it never arrived, tap Didn't get it so they know.`,
+    ],
+    { href: params.groupUrl, label: "Confirm in Squared" }
+  );
+  await sendEmail({
+    to: params.to,
+    subject: `Did ${params.payerName}'s ${params.amount} arrive?`,
+    text,
+    html,
+    logLabel: `confirm-reminder settlement=${params.settlementId}`,
+  });
+}

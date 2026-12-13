@@ -344,9 +344,13 @@ export function SettleUpCard({
                     Pay {nameOf(t.toUser)} <span className="tnum font-semibold">{formatCents(t.amountCents)}</span>
                   </p>
                   {usesApps && !hasAnyApp && (
-                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                      {nameOf(t.toUser)} hasn&apos;t added a way to get paid yet.
-                    </p>
+                    <RemindLine
+                      groupId={groupId}
+                      toUser={t.toUser}
+                      name={nameOf(t.toUser)}
+                      onNotice={setNotice}
+                      onError={setError}
+                    />
                   )}
                   <div className="mt-3 flex flex-wrap gap-2">
                     {usesApps && (
@@ -453,6 +457,51 @@ export function SettleUpCard({
         />
       )}
     </CollapsibleCard>
+  );
+}
+
+function RemindLine({
+  groupId,
+  toUser,
+  name,
+  onNotice,
+  onError,
+}: {
+  groupId: string;
+  toUser: string;
+  name: string;
+  onNotice: (message: string | null) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--text-muted)]">
+      {name} hasn&apos;t added a way to get paid yet.
+      {!sent && (
+        <button
+          type="button"
+          disabled={busy}
+          className="min-h-11 cursor-pointer font-medium text-[var(--brand)] underline underline-offset-2 disabled:opacity-50 sm:min-h-0"
+          onClick={async () => {
+            onError(null);
+            onNotice(null);
+            setBusy(true);
+            try {
+              await api(`/api/groups/${groupId}/members/${toUser}/remind`, { method: "POST" });
+              setSent(true);
+              onNotice(`We've emailed ${name} to add how they get paid.`);
+            } catch (e) {
+              onError(e instanceof Error ? e.message : "Couldn't send the reminder.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Remind them
+        </button>
+      )}
+    </p>
   );
 }
 

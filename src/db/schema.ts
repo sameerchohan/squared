@@ -373,6 +373,9 @@ export const settlements = pgTable(
     resolvedBy: uuid("resolved_by").references(() => users.id),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     declineReason: text("decline_reason"),
+    // When the payee was reminded about a payment still waiting for them.
+    // Set once, so the daily reminder job sends one reminder per payment.
+    reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -442,9 +445,38 @@ export const settlements = pgTable(
     // the payee's inbox stays readable and a payer can't pile up claims.
     // Enforced here, not only in the route, so two concurrent requests can't
     // both get through.
+    // The daily reminder job's query: payments still awaiting confirmation
+    // that haven't been reminded about.
+    index("settlements_awaiting_reminder_idx")
+      .on(t.createdAt)
+      .where(sql`${t.status} = 'awaiting_confirmation' AND ${t.reminderSentAt} IS NULL`),
     uniqueIndex("settlements_one_open_payment_app_idx")
       .on(t.groupId, t.fromUser, t.toUser)
       .where(sql`${t.status} = 'awaiting_confirmation'`),
+  ]
+);
+
+// "Remind them": the last time someone asked a member to add a way to get
+// paid, per group and pair. Kept in the database rather than the in-process
+// rate limiter, because "once a day" has to hold across every serverless
+// instance, not just the one that happened to take the request.
+export const handleReminders = pgTable(
+  "handle_reminders",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    fromUser: uuid("from_user")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    toUser: uuid("to_user")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.fromUser, t.toUser] }),
+    check("handle_reminders_distinct_check", sql`${t.fromUser} <> ${t.toUser}`),
   ]
 );
 

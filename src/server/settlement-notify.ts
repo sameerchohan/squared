@@ -6,7 +6,7 @@ import { formatCents } from "@/lib/format";
 import { APP_NAMES } from "@/lib/payment-handles";
 import { appUrl } from "./config";
 import { runAfterResponse } from "./background";
-import { sendPaymentClaimEmail, sendPaymentDeclinedEmail } from "./mailer";
+import { sendConfirmReminderEmail, sendHandleReminderEmail, sendPaymentClaimEmail, sendPaymentDeclinedEmail } from "./mailer";
 
 // Emails about a payment-app settlement, sent after the response so a slow
 // or failing mail provider never fails the request. They take only a
@@ -77,6 +77,49 @@ export function notifyPaymentDeclined(settlementId: string): void {
       groupUrl: s.groupUrl,
       reason: s.declineReason,
       settlementId,
+    });
+  });
+}
+
+/** The one reminder a payee gets about a payment they haven't confirmed. Awaited: the caller is the daily job. */
+export async function sendConfirmReminder(settlementId: string): Promise<void> {
+  const s = await loadForEmail(settlementId);
+  if (!s) return;
+  await sendConfirmReminderEmail({
+    to: s.payeeEmail,
+    payeeName: s.payeeName,
+    payerName: s.payerName,
+    amount: s.amount,
+    appName: s.appName,
+    groupName: s.groupName,
+    groupUrl: s.groupUrl,
+    settlementId,
+  });
+}
+
+/** Ask a member to add a way to get paid, on behalf of someone who owes them. */
+export function notifyHandleReminder(groupId: string, fromUser: string, toUser: string): void {
+  runAfterResponse(`handle-reminder email group=${groupId}`, async () => {
+    const [row] = await db
+      .select({
+        groupName: groups.name,
+        payerName: payer.name,
+        recipientName: payee.name,
+        recipientEmail: payee.email,
+      })
+      .from(groups)
+      .innerJoin(payer, eq(payer.id, fromUser))
+      .innerJoin(payee, eq(payee.id, toUser))
+      .where(eq(groups.id, groupId))
+      .limit(1);
+    if (!row) return;
+    await sendHandleReminderEmail({
+      to: row.recipientEmail,
+      recipientName: row.recipientName,
+      payerName: row.payerName,
+      groupName: row.groupName,
+      accountUrl: `${appUrl()}/account?return=${encodeURIComponent(`/groups/${groupId}`)}`,
+      logLabel: `handle-reminder group=${groupId}`,
     });
   });
 }
