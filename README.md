@@ -145,11 +145,11 @@ node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 `--reset` deletes all app data first. Against anything other than a local database it refuses unless `PROD_DATABASE_HOST` is set and differs from the target, so a pasted production URL can't be wiped by accident (`--allow-production` overrides it on purpose).
 
 ```bash
-npm test                    # 493 Vitest cases, no database needed
+npm test                    # 499 Vitest cases, no database needed
 TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
-  npm run test:db           # 205 cases against real Postgres (wipes that database)
+  npm run test:db           # 231 cases against real Postgres (wipes that database)
 npx playwright install chromium && npm run build
-npm run test:e2e            # 14 browser tests × phone/desktop × light/dark, against DATABASE_URL
+npm run test:e2e            # 16 browser tests × phone/desktop × light/dark, against DATABASE_URL
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```
@@ -162,7 +162,9 @@ docker build -t squared .   # production image (311 MB, non-root)
 | Trust | Pays however they like, taps **I paid** | Immediately | Dev and prod |
 | Bank transfer (ACH) | Stripe Checkout, US bank account only, debt + fee (0.8%, max $5) | `checkout.session.async_payment_succeeded`, up to ~4 business days later | Dev only, test mode |
 
-A group offers one or two of these, never Trust together with Payment app. A payer whose recipient hasn't added a way to get paid can send them one **Remind them** email a day. On dev, Stripe sends these webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.dispute.created` to the platform endpoint, and `account.updated` to the Connect endpoint. Every status change a webhook makes goes through one allow-list, so a late or replayed event can never move a payment backwards.
+A group offers one or two of these, never Trust together with Payment app. A payer whose recipient hasn't added a way to get paid can send them one **Remind them** email a day.
+
+When a trip is over, the group's creator can **archive** it (kept read-only under Archived, restorable) or **delete** it (gone for everyone; payment records are kept). Both need everyone settled up first. On dev, Stripe sends these webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.dispute.created` to the platform endpoint, and `account.updated` to the Connect endpoint. Every status change a webhook makes goes through one allow-list, so a late or replayed event can never move a payment backwards.
 
 Stripe is off locally unless `.env` sets `STRIPE_PAYMENTS_ENABLED=true` and a test key (`sk_test_…`; a live key is refused). Then run a webhook forwarder:
 

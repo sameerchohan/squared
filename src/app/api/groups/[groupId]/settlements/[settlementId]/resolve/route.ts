@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { settlements } from "@/db/schema";
 import { DECLINE_REASON_MAX, transitionSettlement } from "@/lib/settlement-rules";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { loadGroupOverview } from "@/server/group-data";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -32,7 +32,7 @@ export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/settlements/[settlementId]/resolve">) => {
     const userId = await requireUserId();
     const { groupId, settlementId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
     enforceRateLimit(`resolve:${userId}`, 20, 60_000);
 
     const body = resolveSchema.parse(await req.json());

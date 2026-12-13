@@ -42,6 +42,7 @@ type GroupSummary = {
   memberCount: number;
   netCents: number;
   awaitingMyConfirmation: number;
+  archivedAt: string | null;
 };
 
 /**
@@ -51,8 +52,11 @@ type GroupSummary = {
 export function DashboardView({
   initial,
   stripeReturn,
+  deletedName = null,
 }: {
   initial: Dashboard;
+  /** The name of a group just deleted, to say so once. */
+  deletedName?: string | null;
   /** Set when Stripe has just sent the user back from onboarding. */
   stripeReturn: "return" | "refresh" | null;
 }) {
@@ -60,6 +64,7 @@ export function DashboardView({
   const [me, setMe] = useState<Me | null>(initial.user);
   const [groups, setGroups] = useState<GroupSummary[] | null>(initial.groups);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"active" | "archived">("active");
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const [stripeNotice, setStripeNotice] = useState<string | null>(
@@ -132,6 +137,9 @@ export function DashboardView({
     };
   }, [reloadKey, router]);
 
+  const activeGroups = (groups ?? []).filter((g) => !g.archivedAt);
+  const archivedGroups = (groups ?? []).filter((g) => g.archivedAt);
+  const shownGroups = tab === "archived" && archivedGroups.length > 0 ? archivedGroups : activeGroups;
   const toConfirm = (groups ?? []).reduce((sum, g) => sum + (g.awaitingMyConfirmation ?? 0), 0);
 
   const totals = useMemo(() => {
@@ -219,15 +227,59 @@ export function DashboardView({
                 {toConfirm === 1 ? "1 payment to confirm" : `${toConfirm} payments to confirm`}
               </p>
             )}
-            {groups.length === 0 ? (
+            {deletedName && (
+              <p role="status" className="border-b border-[var(--border)] px-5 py-2.5 text-[13px] text-[var(--text-muted)]">
+                Deleted {deletedName}.
+              </p>
+            )}
+            {archivedGroups.length > 0 && (
+              <div role="tablist" aria-label="Which groups" className="flex gap-1 border-b border-[var(--border)] px-3 pt-2">
+                {(["active", "archived"] as const).map((t) => (
+                  <button
+                    key={t}
+                    role="tab"
+                    id={`tab-${t}`}
+                    aria-selected={tab === t}
+                    aria-controls="group-list"
+                    tabIndex={tab === t ? 0 : -1}
+                    onClick={() => setTab(t)}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                        const next = tab === "active" ? "archived" : "active";
+                        setTab(next);
+                        document.getElementById(`tab-${next}`)?.focus();
+                      }
+                    }}
+                    className={cx(
+                      "-mb-px min-h-11 cursor-pointer border-b-2 px-3 text-[14px] font-medium transition-colors duration-150",
+                      tab === t
+                        ? "border-[var(--brand)] text-[var(--text)]"
+                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                    )}
+                  >
+                    {t === "active" ? `Active (${activeGroups.length})` : `Archived (${archivedGroups.length})`}
+                  </button>
+                ))}
+              </div>
+            )}
+            {shownGroups.length === 0 ? (
               <EmptyState
                 icon={<UsersIcon className="h-5 w-5" />}
-                title="No groups yet"
-                description="A group is where you and your friends log shared expenses. Create your first one to get started."
+                title={archivedGroups.length > 0 ? "No active groups" : "No groups yet"}
+                description={
+                  archivedGroups.length > 0
+                    ? "Your other groups are under Archived. Create a new one to start tracking again."
+                    : "A group is where you and your friends log shared expenses. Create your first one to get started."
+                }
               />
             ) : (
-              <ul className="divide-y divide-[var(--border)]">
-                {groups.map((g) => (
+              <ul
+                id="group-list"
+                role={archivedGroups.length > 0 ? "tabpanel" : undefined}
+                aria-labelledby={archivedGroups.length > 0 ? `tab-${tab}` : undefined}
+                className="divide-y divide-[var(--border)]"
+              >
+                {shownGroups.map((g) => (
                   <li key={g.id}>
                     <Link
                       href={`/groups/${g.id}`}

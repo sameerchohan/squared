@@ -2,7 +2,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { groupGuests } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireGroupMember, requireWritableGroupMember } from "@/server/authz";
 import { apiHandler } from "@/server/errors";
 import { loadGuests } from "@/server/group-data";
 import { assertNameIsFree, assertSponsorIsMember } from "@/server/guests";
@@ -26,7 +26,7 @@ export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/guests">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
 
     const body = createGuestSchema.parse(await req.json());
     await assertSponsorIsMember(body.sponsorUserId, groupId);

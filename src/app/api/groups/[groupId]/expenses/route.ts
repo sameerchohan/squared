@@ -2,7 +2,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { expenseGuestShares, expenses, expenseShares } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireGroupMember, requireWritableGroupMember } from "@/server/authz";
 import { apiHandler } from "@/server/errors";
 import { loadExpenses } from "@/server/group-data";
 import { resolveSplit, splitSchema } from "@/server/expense-split";
@@ -22,7 +22,7 @@ export const POST = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/expenses">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
 
     const body = createExpenseSchema.parse(await req.json());
     const paidBy = body.paidBy ?? userId;

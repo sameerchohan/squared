@@ -3,9 +3,11 @@ import { z } from "zod";
 import { db } from "@/db";
 import { groups } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireGroupMember, requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { loadGroupDetail } from "@/server/group-data";
+import { changeGroupLifecycle } from "@/server/group-lifecycle";
+import { enforceRateLimit } from "@/server/rate-limit";
 
 export const GET = apiHandler(
   async (_req, ctx: RouteContext<"/api/groups/[groupId]">) => {
@@ -23,7 +25,7 @@ export const PATCH = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
 
     const [group] = await db
       .select({ createdBy: groups.createdBy })
@@ -43,5 +45,22 @@ export const PATCH = apiHandler(
       .returning();
 
     return Response.json({ group: updated });
+  }
+);
+
+/**
+ * Deletes a group for everyone. Creator only, and only once everyone is
+ * settled up with no payment in flight. Soft: the row stays, marked deleted,
+ * because its settlements are money records that must survive (they never
+ * cascade); every route then answers 404 for it, as if it had never existed.
+ */
+export const DELETE = apiHandler(
+  async (_req, ctx: RouteContext<"/api/groups/[groupId]">) => {
+    const userId = await requireUserId();
+    const { groupId } = await ctx.params;
+    await requireGroupMember(userId, groupId);
+    enforceRateLimit(`group-lifecycle:${userId}`, 20, 60_000);
+    await changeGroupLifecycle(userId, groupId, "delete");
+    return Response.json({ ok: true });
   }
 );

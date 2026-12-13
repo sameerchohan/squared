@@ -56,6 +56,13 @@ Payment apps are never really opened: navigation to Venmo, Cash App or Stripe is
 ### `settlements.group_id` does not cascade
 Every other foreign key cascades. This one deliberately does not: settlements are money-movement records and must survive an attempt to delete their group. The consequence is that a group with payment history cannot be hard-deleted, which is the correct outcome.
 
+### Archiving and deleting a group: creator only, settled only, deletion is soft
+The creator gets one dialog with two choices. **Move to archive** keeps the group for reference under its own Archived tab, for every member: readable, but every write route refuses it (`requireWritableGroupMember`), and the creator can restore it. **Confirm delete** removes it for everyone: `groups.deleted_at` is set and `requireGroupMember` answers 404 for it, so every route behaves as if it never existed, while its settlements stay as records.
+
+Both need everyone at zero and no payment in flight, checked under the same per-group advisory lock that starting a payment takes, so closing a group can never hide a debt. The payment route re-checks for an archived group inside that lock too. Adding an expense doesn't take the lock, so an expense saved in the same instant as an archive could land in it; that leaves a visible balance in a restorable group rather than a lost one, and isn't worth serializing every expense for.
+
+**Rejected:** hard delete with cascades, which would erase payment history; and archiving per person, which leaves the group active for everyone else and isn't what "delete" means to the person asking.
+
 ---
 
 ## Payments

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { groups } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
-import { requireGroupMember } from "@/server/authz";
+import { requireWritableGroupMember } from "@/server/authz";
 import { apiHandler, ApiError } from "@/server/errors";
 import { loadGroupDetail } from "@/server/group-data";
 import { loadGroupSettings, settingsFromRequest, settlementOptionsSchema } from "@/server/group-settings";
@@ -23,7 +23,7 @@ export const PATCH = apiHandler(
   async (req, ctx: RouteContext<"/api/groups/[groupId]/settings">) => {
     const userId = await requireUserId();
     const { groupId } = await ctx.params;
-    await requireGroupMember(userId, groupId);
+    await requireWritableGroupMember(userId, groupId);
     enforceRateLimit(`group-settings:${userId}`, 20, 60_000);
 
     const group = await loadGroupSettings(db, groupId);
