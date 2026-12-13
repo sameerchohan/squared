@@ -158,11 +158,11 @@ docker build -t squared .   # production image (311 MB, non-root)
 
 | Group option | Payer does | Counts as paid when | Where |
 |---|---|---|---|
-| Payment app | Opens Venmo or Cash App from Squared with the amount and note filled in, or copies the Zelle details, then sends it there | The payee taps **Got it** (until then it's `awaiting_confirmation`, which holds the debt; **Didn't get it** or a cancel gives it back) | Dev and prod |
+| Payment app | Opens Venmo or Cash App from Squared with the amount and note filled in, or copies the Zelle details, then sends it there | The payee taps **Got it** (until then it's `awaiting_confirmation`, which holds the debt; **Didn't get it** or a cancel gives it back). The payee is emailed when it's sent, and once more if it's still unconfirmed after three days | Dev and prod |
 | Trust | Pays however they like, taps **I paid** | Immediately | Dev and prod |
 | Bank transfer (ACH) | Stripe Checkout, US bank account only, debt + fee (0.8%, max $5) | `checkout.session.async_payment_succeeded`, up to ~4 business days later | Dev only, test mode |
 
-A group offers one or two of these, never Trust together with Payment app. On dev, Stripe sends these webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.dispute.created` to the platform endpoint, and `account.updated` to the Connect endpoint. Every status change a webhook makes goes through one allow-list, so a late or replayed event can never move a payment backwards.
+A group offers one or two of these, never Trust together with Payment app. A payer whose recipient hasn't added a way to get paid can send them one **Remind them** email a day. On dev, Stripe sends these webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.dispute.created` to the platform endpoint, and `account.updated` to the Connect endpoint. Every status change a webhook makes goes through one allow-list, so a late or replayed event can never move a payment backwards.
 
 Stripe is off locally unless `.env` sets `STRIPE_PAYMENTS_ENABLED=true` and a test key (`sk_test_…`; a live key is refused). Then run a webhook forwarder:
 
