@@ -48,6 +48,11 @@ Two kinds of email nudge people. "Remind them" asks a member with no way to get 
 
 The daily job (`/api/cron/confirm-reminders`, Vercel Cron) emails each payee once about a payment-app payment still unconfirmed after three days. It marks the payment `reminder_sent_at` in the same statement that selects it, before sending, with `FOR UPDATE SKIP LOCKED` so overlapping runs never pick the same row. A failed email isn't retried: a missed nudge costs less than a duplicate, and the payment is still on the payee's group page. The route needs `CRON_SECRET`, which Vercel sends as a bearer token; without it configured, it refuses to run rather than becoming an open endpoint that sends email. Vercel only runs crons on production deployments, so on dev it's exercised by calling the route with the dev secret.
 
+### Email verification is a stateless link, asked for once
+Every account confirms its email once. Sign-up sends the link after the response, and the dashboard keeps a notice, with a resend button limited to three sends per 15 minutes, until it's done. Like password resets, the token is a 24-hour JWT with no table behind it. Its signing key is derived from the server secret and the address being verified, so changing the account's email voids every outstanding link. Verifying is idempotent, so a link clicked twice, or opened by a mail scanner first, does no harm. The page checks the token on the server and redirects to itself without it, so the token doesn't linger in the address bar or history.
+
+Where no mail provider is configured (local runs, and dev), the link is logged so the flow can still be finished; on prod it never is.
+
 ### Browser tests run on a phone and a desktop, in both themes
 Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
 

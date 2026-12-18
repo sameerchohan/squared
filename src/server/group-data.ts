@@ -70,6 +70,7 @@ export async function loadMe(userId: string) {
       email: users.email,
       name: users.name,
       stripeOnboardingStatus: users.stripeOnboardingStatus,
+      emailVerified: sql<boolean>`(${users.emailVerifiedAt} IS NOT NULL)`,
     })
     .from(users)
     .where(eq(users.id, userId))

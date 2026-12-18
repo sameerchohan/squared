@@ -64,6 +64,13 @@
       "when": 1797183617946,
       "tag": "0008_archive_delete_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797633836243,
+      "tag": "0009_email_verification",
+      "breakpoints": true
     }
   ]
 }

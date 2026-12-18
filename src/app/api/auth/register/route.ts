@@ -4,6 +4,7 @@ import { users } from "@/db/schema";
 import { createSession, hashPassword } from "@/server/auth";
 import { apiHandler, ApiError, isUniqueViolation } from "@/server/errors";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { queueVerificationEmail } from "@/server/verify-email-send";
 
 const registerSchema = z.object({
   email: z.email().transform((e) => e.toLowerCase()),
@@ -32,5 +33,7 @@ export const POST = apiHandler(async (req) => {
   }
 
   await createSession(user.id);
+  // Sent after the response, so signing up never waits on the mail provider.
+  queueVerificationEmail(user.id);
   return Response.json({ user }, { status: 201 });
 });
