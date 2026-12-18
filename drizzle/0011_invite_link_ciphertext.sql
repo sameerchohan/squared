@@ -1,0 +1,1 @@
+ALTER TABLE "group_invite_links" ADD COLUMN "code_ciphertext" text NOT NULL;

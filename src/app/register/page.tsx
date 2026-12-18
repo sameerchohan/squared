@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Alert, Button, Card, Field, Input } from "@/components/ui";
 import { SquaredMark } from "@/components/icons";
 import { api } from "@/lib/client";
+import { nextFromLocation } from "@/lib/safe-next";
 
 type Errors = { name?: string; email?: string; password?: string };
 
@@ -43,7 +44,8 @@ export default function RegisterPage() {
         method: "POST",
         body: { name: name.trim(), email: email.trim(), password },
       });
-      router.push("/");
+      // Back to the invite link or group that sent them here, if any.
+      router.push(nextFromLocation());
       router.refresh();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : "Something went wrong. Try again.");
@@ -132,6 +134,15 @@ export default function RegisterPage() {
           Already have an account?{" "}
           <Link
             href="/login"
+            // Carry an invite link's ?next= across, so switching between
+            // sign-in and sign-up still lands in the group afterwards.
+            onClick={(e) => {
+              const next = nextFromLocation();
+              if (next !== "/") {
+                e.preventDefault();
+                router.push(`/login?next=${encodeURIComponent(next)}`);
+              }
+            }}
             className="font-medium text-[var(--brand)] underline-offset-4 hover:underline"
           >
             Sign in

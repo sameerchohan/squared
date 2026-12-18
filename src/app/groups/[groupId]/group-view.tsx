@@ -46,6 +46,7 @@ import type { SettlementOption } from "@/lib/settlement-modes";
 import { describeSettlement } from "@/lib/settlement-ui";
 import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
 import { PendingConfirmations, SettleUpCard, type SettleMember } from "./settle-up";
+import { InviteLinkButton } from "./invite-link";
 import type { Features, GroupOverview } from "@/server/group-data";
 
 type Me = { id: string; name: string; email: string };
@@ -107,9 +108,12 @@ export function GroupView({
   groupId,
   initial,
   initialError,
+  justJoined = false,
 }: {
   groupId: string;
   initial: GroupOverview | null;
+  /** Arrived from an invite link that just added them. */
+  justJoined?: boolean;
   initialError: string | null;
 }) {
   const router = useRouter();
@@ -256,8 +260,14 @@ export function GroupView({
               <h1 className="truncate text-[28px] font-semibold leading-tight tracking-tight sm:text-[34px]">
                 {group.name}
               </h1>
+              {!group.archivedAt && group.createdBy !== me.id && (
+                <div className="mt-3 w-fit">
+                  <InviteLinkButton groupId={groupId} groupName={group.name} isOwner={false} />
+                </div>
+              )}
               {group.createdBy === me.id && (
                 <div className="mt-3 flex flex-wrap gap-2">
+                  {!group.archivedAt && <InviteLinkButton groupId={groupId} groupName={group.name} isOwner />}
                   {!group.archivedAt && (
                     <SettleOptionsButton
                       groupId={groupId}
@@ -271,7 +281,12 @@ export function GroupView({
                     groupName={group.name}
                     archived={group.archivedAt !== null}
                     blocker={closeBlocker(balances.balances, settlements, me.id)}
-                    onArchived={reload}
+                    onArchived={() => {
+                      // The server has confirmed it: show the archived view at
+                      // once rather than after the refresh comes back.
+                      setGroup((g) => (g ? { ...g, archivedAt: new Date().toISOString() } : g));
+                      reload();
+                    }}
                     onDeleted={() => router.push(`/?deleted=${encodeURIComponent(group.name)}`)}
                   />
                 </div>
@@ -329,12 +344,16 @@ export function GroupView({
             silently widens the whole page past the viewport on a phone. */}
         <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex min-w-0 flex-col gap-6">
+            {justJoined && <JoinedBanner groupName={group.name} />}
             {group.archivedAt && (
               <ArchivedBanner
                 groupId={groupId}
                 archivedAt={group.archivedAt}
                 isCreator={group.createdBy === me.id}
-                onRestored={reload}
+                onRestored={() => {
+                  setGroup((g) => (g ? { ...g, archivedAt: null } : g));
+                  reload();
+                }}
               />
             )}
             {!group.archivedAt && (
@@ -392,6 +411,7 @@ export function GroupView({
             <BalancesCard balances={balances} meId={me.id} />
             <MembersCard
               readOnly={group.archivedAt !== null}
+              groupName={group.name}
               groupId={groupId}
               stripePayments={features.stripePayments}
               members={members}
@@ -800,6 +820,7 @@ function SettlementHistory({
 
 function MembersCard({
   readOnly = false,
+  groupName,
   groupId,
   stripePayments,
   members,
@@ -809,6 +830,7 @@ function MembersCard({
   onLeft,
 }: {
   readOnly?: boolean;
+  groupName: string;
   groupId: string;
   stripePayments: boolean;
   members: Member[];
@@ -884,6 +906,11 @@ function MembersCard({
         defaultOpen={false}
         summary={`${members.length} ${members.length === 1 ? "person" : "people"}`}
       >
+        {!readOnly && (
+          <div className="border-b border-[var(--border)] p-4">
+            <InviteLinkButton groupId={groupId} groupName={groupName} isOwner={isOwner} />
+          </div>
+        )}
         <ul className="divide-y divide-[var(--border)]">
           {members.map((m) => {
             const self = m.id === meId;
@@ -1526,5 +1553,21 @@ function ArchivedBanner({
         </div>
       )}
     </section>
+  );
+}
+
+/** Once, right after joining by link; the ?joined=1 that triggered it is removed from the address bar. */
+function JoinedBanner({ groupName }: { groupName: string }) {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("joined")) {
+      url.searchParams.delete("joined");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  }, []);
+  return (
+    <p role="status" className="rounded-xl border border-[var(--positive)]/25 bg-[var(--positive-subtle)] px-4 py-3 text-[14px] font-medium text-[var(--positive)]">
+      You joined {groupName}.
+    </p>
   );
 }

@@ -622,6 +622,10 @@ export const groupInviteLinks = pgTable(
     groupId: uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     codeHash: text("code_hash").notNull().unique(),
+    // The code itself, encrypted with a key derived from the server secret,
+    // so any member can show the group's current link again. The hash is
+    // what lookups use; a copy of the database alone can't produce a link.
+    codeCiphertext: text("code_ciphertext").notNull(),
     maxUses: integer("max_uses").notNull().default(25),
     useCount: integer("use_count").notNull().default(0),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

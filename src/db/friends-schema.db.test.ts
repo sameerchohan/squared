@@ -92,7 +92,7 @@ describe("invite links", () => {
   it("allows one active link per group; a reset link can be replaced", async () => {
     const owner = await makeUser();
     const group = await makeGroup(owner.id, []);
-    const link = (code: string) => ({ groupId: group.id, createdBy: owner.id, codeHash: hashInviteCode(code), expiresAt: inDays(7) });
+    const link = (code: string) => ({ groupId: group.id, createdBy: owner.id, codeHash: hashInviteCode(code), codeCiphertext: "x", expiresAt: inDays(7) });
     const [first] = await db.insert(groupInviteLinks).values(link("one")).returning();
     expect(await violatedConstraint(db.insert(groupInviteLinks).values(link("two")))).toBe("group_invite_links_one_active_idx");
     await db.update(groupInviteLinks).set({ revokedAt: new Date() }).where(sql`id = ${first.id}`);
@@ -103,11 +103,11 @@ describe("invite links", () => {
     const owner = await makeUser();
     const group = await makeGroup(owner.id, []);
     expect(
-      await violatedConstraint(db.insert(groupInviteLinks).values({ groupId: group.id, codeHash: "raw-code-not-a-hash", expiresAt: inDays(7) }))
+      await violatedConstraint(db.insert(groupInviteLinks).values({ groupId: group.id, codeHash: "raw-code-not-a-hash", codeCiphertext: "x", expiresAt: inDays(7) }))
     ).toBe("group_invite_links_hash_check");
     expect(
       await violatedConstraint(
-        db.insert(groupInviteLinks).values({ groupId: group.id, codeHash: hashInviteCode("x"), expiresAt: inDays(7), maxUses: 5, useCount: 6 })
+        db.insert(groupInviteLinks).values({ groupId: group.id, codeHash: hashInviteCode("x"), codeCiphertext: "x", expiresAt: inDays(7), maxUses: 5, useCount: 6 })
       )
     ).toBe("group_invite_links_uses_check");
   });
