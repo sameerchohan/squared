@@ -53,6 +53,14 @@ Every account confirms its email once. Sign-up sends the link after the response
 
 Where no mail provider is configured (local runs, and dev), the link is logged so the flow can still be finished; on prod it never is.
 
+### Friends come from sharing a group, and a pair is stored once
+A friendship is one row per pair with the lower user id first (`CHECK user_low_id < user_high_id`), so the same two people can't be friends twice in different orders. Being active members of the same group makes two people friends automatically (`source = 'shared_group'`, always accepted); a friend request is the other way in (`source = 'request'`, pending until accepted). A migration backfilled friendships for everyone already sharing a live group, idempotently, so quick add is useful from the first day. Hiding a friend from suggestions is a per-person preference in its own table, so it's one-sided and the friend never learns of it. Blocks are silent.
+
+### Invitations are in-app, and links join without approval
+Invites are never emailed (Sameer's call): an invited friend sees it in the app, and an invite typed as an email shows only to someone with a verified account at that address. One pending invite per group and address is a partial unique index, and "expired" (after 14 days) is read from `expires_at` rather than written by a job. An expense share held for an invitee points at its invitation; it counts while the invite is pending or accepted, and stops counting if it's declined, canceled or expires, so the payer covers it and the expense is flagged for a re-split rather than leaving a debt with someone who never joined.
+
+A group's shareable link joins whoever opens it while signed in, with no approval step: having the link is the consent. It still expires, has a use limit, and can be reset, which revokes it immediately. Only a SHA-256 of its 24-byte random code is stored.
+
 ### Browser tests run on a phone and a desktop, in both themes
 Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
 
