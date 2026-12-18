@@ -34,6 +34,7 @@ type Me = {
   email: string;
   name: string;
   stripeOnboardingStatus: string;
+  emailVerified: boolean;
 };
 type GroupSummary = {
   id: string;
@@ -215,6 +216,7 @@ export function DashboardView({
             <Alert tone="warning">{stripeNotice}</Alert>
           </div>
         )}
+        {!me.emailVerified && <VerifyEmailNotice email={me.email} />}
         {initial.features.stripePayments && (
           <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
         )}
@@ -557,5 +559,52 @@ function PaymentSetupCard({
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * Until the address is confirmed, once, this stays on the dashboard. It isn't
+ * dismissible: confirming is the only way to make it go, and it's one click
+ * in an email.
+ */
+function VerifyEmailNotice({ email }: { email: string }) {
+  const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section
+      aria-label="Confirm your email"
+      className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--warning)]/30 bg-[var(--warning-subtle)] px-4 py-3"
+    >
+      <p className="min-w-0 flex-1 text-[14px] leading-relaxed">
+        <span className="font-medium">Confirm your email.</span>{" "}
+        <span className="text-[var(--text-muted)]">
+          {state === "sent"
+            ? `Sent. Check ${email} for the link.`
+            : `We sent a link to ${email}. You only need to do this once.`}
+        </span>
+        {error && <span className="block text-[var(--negative)]">{error}</span>}
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="h-11 w-full sm:h-9 sm:w-auto"
+        loading={state === "sending"}
+        disabled={state === "sent"}
+        onClick={async () => {
+          setState("sending");
+          setError(null);
+          try {
+            const res = await api<{ alreadyVerified: boolean }>("/api/auth/verify-email", { method: "POST" });
+            if (res.alreadyVerified) window.location.reload();
+            else setState("sent");
+          } catch (e) {
+            setState("error");
+            setError(e instanceof Error ? e.message : "Couldn't send it.");
+          }
+        }}
+      >
+        {state === "sent" ? "Sent" : "Send the link again"}
+      </Button>
+    </section>
   );
 }

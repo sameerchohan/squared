@@ -74,6 +74,10 @@ export const users = pgTable(
     email: text("email").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
     name: text("name").notNull(),
+    // Set once, when the person clicks the link emailed to this address.
+    // Null for every account that existed before verification did, and for
+    // new ones until they confirm.
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     stripeAccountId: text("stripe_account_id").unique(),
     stripeOnboardingStatus: text("stripe_onboarding_status")
       .notNull()

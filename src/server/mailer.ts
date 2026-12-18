@@ -243,3 +243,25 @@ export async function sendConfirmReminderEmail(params: {
     logLabel: `confirm-reminder settlement=${params.settlementId}`,
   });
 }
+
+/** Confirms the address on an account. Once per account, ever. */
+export async function sendVerificationEmail(params: { to: string; name: string; link: string; userId: string }): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM;
+  // Without a mail provider the link is the only way to finish, so it's
+  // logged, but never on prod, where the provider is configured and a token
+  // in a log line would be a credential sitting somewhere it shouldn't.
+  if ((!apiKey || !from) && process.env.APP_ENV !== "prod") {
+    console.warn(`[mailer] not configured; verification link for user ${params.userId}: ${params.link}`);
+    return;
+  }
+  const { text, html } = plainEmail(
+    [
+      `Hi ${params.name},`,
+      "Confirm this is your email address so your Squared account is fully set up. You only need to do this once.",
+      "The link works for 24 hours. If you didn't create a Squared account, ignore this email.",
+    ],
+    { href: params.link, label: "Confirm my email" }
+  );
+  await sendEmail({ to: params.to, subject: "Confirm your email for Squared", text, html, logLabel: `verify-email user=${params.userId}` });
+}
