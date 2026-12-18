@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   check,
   index,
@@ -94,6 +95,10 @@ export const users = pgTable(
     // Never filled from the account email automatically.
     zelleContact: text("zelle_contact"),
     preferredPaymentApp: text("preferred_payment_app"),
+    // Who may invite this person to a group: anyone who knows their email
+    // (the default) or only their friends. Enforced silently: an invite that
+    // isn't allowed is stored as suppressed and never shown to them.
+    invitePrivacy: text("invite_privacy").notNull().default("anyone"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -121,6 +126,7 @@ export const users = pgTable(
       "users_zelle_contact_check",
       sql`${t.zelleContact} IS NULL OR char_length(${t.zelleContact}) BETWEEN 3 AND 254`
     ),
+    check("users_invite_privacy_check", sql`${t.invitePrivacy} IN ('anyone', 'friends_only')`),
     check(
       "users_preferred_payment_app_check",
       sql`${t.preferredPaymentApp} IS NULL OR ${t.preferredPaymentApp} IN ('venmo', 'cashapp', 'zelle')`
@@ -143,6 +149,9 @@ export const groups = pgTable(
     // Stripe. New groups get Payment app from the create form, not from here.
     manualSettlementMode: text("manual_settlement_mode").notNull().default("trust"),
     achEnabled: boolean("ach_enabled").notNull().default(false),
+    // Optional, shown beside the name: one emoji (which can be several code
+    // points, e.g. a flag or a skin tone), so the cap is generous.
+    emoji: text("emoji"),
     // Archived: kept for reference under its own tab, read-only, restorable
     // by its creator. Deleted: gone for every member. Both need everyone
     // settled up first. Deleting is soft, because settlements are money
@@ -158,6 +167,7 @@ export const groups = pgTable(
       "groups_manual_settlement_mode_check",
       sql`${t.manualSettlementMode} IN ('none', 'trust', 'payment_app')`
     ),
+    check("groups_emoji_check", sql`${t.emoji} IS NULL OR char_length(${t.emoji}) BETWEEN 1 AND 16`),
     check(
       "groups_has_settlement_option_check",
       sql`${t.manualSettlementMode} <> 'none' OR ${t.achEnabled}`
@@ -266,6 +276,11 @@ export const expenseShares = pgTable(
     // Set when another member is paying this member's share. The row stays so
     // the expense still shows they were there, owing nothing.
     coveredBy: uuid("covered_by").references(() => users.id),
+    // Set when this share belongs to someone invited but not yet joined.
+    // The share counts toward balances while that invitation is pending or
+    // accepted; if it's declined, canceled or expires, it stops counting (the
+    // payer covers it) and the expense is flagged for a re-split.
+    invitationId: uuid("invitation_id").references((): AnyPgColumn => groupInvitations.id, { onDelete: "set null" }),
   },
   (t) => [
     unique("expense_shares_expense_user_unique").on(t.expenseId, t.userId),
@@ -504,3 +519,118 @@ export const stripeEvents = pgTable("stripe_events", {
     .notNull()
     .defaultNow(),
 });
+
+// People you've split with, and people you've added. One row per pair, stored
+// with the lower id first, so (A, B) and (B, A) can't both exist.
+//  - source 'shared_group': both were active members of the same group;
+//    created accepted, automatically.
+//  - source 'request': one sent a friend request; pending until accepted.
+export const friendships = pgTable(
+  "friendships",
+  {
+    userLowId: uuid("user_low_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userHighId: uuid("user_high_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    lastInteractionAt: timestamp("last_interaction_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userLowId, t.userHighId] }),
+    check("friendships_ordered_pair_check", sql`${t.userLowId} < ${t.userHighId}`),
+    check("friendships_status_check", sql`${t.status} IN ('pending', 'accepted')`),
+    check("friendships_source_check", sql`${t.source} IN ('shared_group', 'request')`),
+    // A request always has a sender; an automatic friendship never pends.
+    check(
+      "friendships_request_shape_check",
+      sql`(${t.source} = 'request' AND ${t.requestedBy} IS NOT NULL) OR (${t.source} = 'shared_group' AND ${t.status} = 'accepted')`
+    ),
+    check("friendships_accepted_at_check", sql`(${t.status} = 'accepted') = (${t.acceptedAt} IS NOT NULL)`),
+    index("friendships_user_high_idx").on(t.userHighId),
+  ]
+);
+
+// One person's view of one friend. Hiding someone from suggestions is
+// one-sided and private: the friend never knows.
+export const friendPrefs = pgTable(
+  "friend_prefs",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    friendId: uuid("friend_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    hiddenFromSuggestions: boolean("hidden_from_suggestions").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.friendId] }), check("friend_prefs_distinct_check", sql`${t.userId} <> ${t.friendId}`)]
+);
+
+// Silent blocks: the blocked person is never told, and nothing they send
+// reaches the blocker.
+export const userBlocks = pgTable(
+  "user_blocks",
+  {
+    blockerId: uuid("blocker_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    blockedId: uuid("blocked_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.blockerId, t.blockedId] }), check("user_blocks_distinct_check", sql`${t.blockerId} <> ${t.blockedId}`), index("user_blocks_blocked_idx").on(t.blockedId)]
+);
+
+// An invitation to join a group. Shown in-app only, never emailed: to the
+// invited friend directly, or, for a typed email, to whoever has a verified
+// account at that address. Nobody becomes a member until they accept.
+// "expired" is derived at read time from expires_at; the stored status stays
+// pending until something acts on it.
+export const groupInvitations = pgTable(
+  "group_invitations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    groupId: uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+    inviterId: uuid("inviter_id").references(() => users.id, { onDelete: "set null" }),
+    // Trimmed and lowercased. Always set, even for a friend invited by id,
+    // so one pending invite per group and address can be enforced.
+    inviteeEmail: text("invitee_email").notNull(),
+    // Known when the invitee was picked as a friend; null for a typed email
+    // until someone with a verified account at that address shows up.
+    inviteeUserId: uuid("invitee_user_id").references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    respondedAt: timestamp("responded_at", { withTimezone: true }),
+  },
+  (t) => [
+    check(
+      "group_invitations_status_check",
+      sql`${t.status} IN ('pending', 'accepted', 'declined', 'canceled', 'suppressed')`
+    ),
+    check("group_invitations_email_check", sql`${t.inviteeEmail} = lower(btrim(${t.inviteeEmail})) AND position('@' in ${t.inviteeEmail}) > 1`),
+    check("group_invitations_responded_check", sql`(${t.status} IN ('pending', 'suppressed')) = (${t.respondedAt} IS NULL)`),
+    uniqueIndex("group_invitations_one_pending_idx").on(t.groupId, t.inviteeEmail).where(sql`${t.status} = 'pending'`),
+    index("group_invitations_invitee_user_idx").on(t.inviteeUserId).where(sql`${t.status} = 'pending'`),
+    index("group_invitations_invitee_email_idx").on(t.inviteeEmail).where(sql`${t.status} = 'pending'`),
+  ]
+);
+
+// The group's shareable link. Opening it while signed in joins the group;
+// there's no approval step (Sameer's call: having the link is consent
+// enough). It still expires, has a use limit, and can be reset, which
+// revokes it at once. Only a hash of the code is stored.
+export const groupInviteLinks = pgTable(
+  "group_invite_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    groupId: uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    codeHash: text("code_hash").notNull().unique(),
+    maxUses: integer("max_uses").notNull().default(25),
+    useCount: integer("use_count").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("group_invite_links_one_active_idx").on(t.groupId).where(sql`${t.revokedAt} IS NULL`),
+    check("group_invite_links_uses_check", sql`${t.maxUses} BETWEEN 1 AND 50 AND ${t.useCount} BETWEEN 0 AND ${t.maxUses}`),
+    check("group_invite_links_hash_check", sql`${t.codeHash} ~ '^[0-9a-f]{64}$'`),
+  ]
+);
