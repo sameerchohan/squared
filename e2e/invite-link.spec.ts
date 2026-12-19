@@ -20,7 +20,8 @@ test("share the link; a new person signs up from it and lands in the group", asy
   const linkBox = dialog.getByRole("textbox", { name: "Invite link" });
   await expect(linkBox).toHaveValue(/\/join\/[A-Za-z0-9_-]{32}$/);
   const url = await linkBox.inputValue();
-  await expect(dialog.getByRole("status")).toContainText("0 of 25 people have used it");
+  // Blair came in through this link when the group was set up.
+  await expect(dialog.getByRole("status")).toContainText("1 of 25 people have used it");
   await dialog.getByRole("button", { name: "Show QR code" }).click();
   await expect(dialog.getByRole("img", { name: /QR code that opens the invite link/ })).toBeVisible();
   await expectNoSideways(page);
@@ -47,7 +48,7 @@ test("share the link; a new person signs up from it and lands in the group", asy
   // Blair, already signed in elsewhere, would just be taken in; Alex sees the use counted.
   await page.reload();
   await clickInPlace(page, "Invite people");
-  await expect(page.getByRole("dialog").getByRole("status")).toContainText("1 of 25 people have used it");
+  await expect(page.getByRole("dialog").getByRole("status")).toContainText("2 of 25 people have used it");
 });
 
 test("a signed-in person joins the moment they open the link", async ({ browser }) => {

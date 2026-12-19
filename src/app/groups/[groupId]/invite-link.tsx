@@ -28,7 +28,7 @@ export function InviteLinkButton({ groupId, groupName, isOwner }: { groupId: str
   );
 }
 
-function InviteLinkDialog({ groupId, groupName, isOwner, onClose }: { groupId: string; groupName: string; isOwner: boolean; onClose: () => void }) {
+export function InviteLinkDialog({ groupId, groupName, isOwner, onClose }: { groupId: string; groupName: string; isOwner: boolean; onClose: () => void }) {
   const [link, setLink] = useState<Link | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);

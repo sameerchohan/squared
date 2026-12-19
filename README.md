@@ -2,6 +2,8 @@
 
 Squared splits group expenses like Splitwise and gets the debts actually settled. Members log shared expenses with equal, exact-amount, or percentage splits; the app nets everyone's position within a group and reduces the debts to the fewest transfers that clear them. Then each group settles up the way its creator chose: through **Venmo, Cash App or Zelle**, where Squared opens the app with the payment filled in and the person paid confirms it arrived; on **trust**, where the payer marks it paid; or, on the dev deployment only, by **ACH bank transfer through Stripe Connect** in test mode, confirmed by webhooks. Squared never moves real money itself: moving money between friends is money transmission, so real payments go through apps licensed to do it ([decision](docs/DECISIONS.md#real-settlements-hand-off-to-licensed-apps-stripe-stays-in-test-mode-on-dev)).
 
+Getting people in is quick: drop the group's link in a group chat and anyone who opens it is in, or invite friends from past groups in one tap. Invites show up in the app rather than by email, and nothing anyone sends reveals who has an account ([decision](docs/DECISIONS.md#adding-people-sends-invites-and-no-answer-reveals-who-has-an-account)).
+
 **[Live demo →](https://squared.sameerchohan.com)**  ·  sign in as `priya@squared.demo` / `demo1234`
 
 Seeded with three groups so the balance engine has something real to solve: a five-person trip, a shared apartment with rent split by percentage, and a small recurring group. Stripe runs only on the dev deployment, in **test mode**: no real money moves through Squared, and prod has no Stripe keys at all (see [Environments](#environments)).
@@ -145,11 +147,11 @@ node scripts/seed.mjs --reset    # sign in as maya@squared.demo / demo1234
 `--reset` deletes all app data first. Against anything other than a local database it refuses unless `PROD_DATABASE_HOST` is set and differs from the target, so a pasted production URL can't be wiped by accident (`--allow-production` overrides it on purpose).
 
 ```bash
-npm test                    # 535 Vitest cases, no database needed
+npm test                    # 560 Vitest cases, no database needed
 TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
-  npm run test:db           # 268 cases against real Postgres (wipes that database)
+  npm run test:db           # 299 cases against real Postgres (wipes that database)
 npx playwright install chromium && npm run build
-npm run test:e2e            # 21 browser tests × phone/desktop × light/dark, against DATABASE_URL
+npm run test:e2e            # 25 browser tests × phone/desktop × light/dark, against DATABASE_URL
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```

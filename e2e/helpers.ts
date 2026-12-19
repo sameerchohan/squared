@@ -32,6 +32,13 @@ export async function person(browser: Browser, name: string): Promise<Person> {
   return { name, email, id: user.id, context, page };
 }
 
+/** Everyone in `people` joins the group through its invite link, the way a group chat would. */
+export async function joinViaLink(owner: Person, groupId: string, people: Person[]) {
+  const { url } = await api(owner, `/api/groups/${groupId}/invite-link`, {});
+  const code = new URL(url).pathname.split("/").pop()!;
+  for (const p of people) await api(p, `/api/join/${code}`, {});
+}
+
 export async function api(p: Person, path: string, body?: unknown, method?: string) {
   const res = await p.context.request.fetch(path, {
     method: method ?? (body === undefined ? "GET" : "POST"),
@@ -45,7 +52,7 @@ export async function api(p: Person, path: string, body?: unknown, method?: stri
 /** A group where each of `debtors` owes the owner `eachCents` + 60¢, padded with small expenses so the page scrolls. */
 export async function groupWithDebt(owner: Person, debtors: Person[], opts: { options?: string[]; eachCents?: number; name?: string } = {}) {
   const { group } = await api(owner, "/api/groups", { name: opts.name ?? `E2E ${run}`, settlementOptions: opts.options ?? ["payment_app"] });
-  for (const d of debtors) await api(owner, `/api/groups/${group.id}/members`, { email: d.email });
+  await joinViaLink(owner, group.id, debtors);
   const each = opts.eachCents ?? 2000;
   const everyone = [owner, ...debtors];
   await api(owner, `/api/groups/${group.id}/expenses`, {
@@ -74,7 +81,16 @@ export async function expectFullyVisible(page: Page, locator: Locator) {
   // Measure where it comes to rest: a phone sheet rises 16px into place, and
   // a box taken mid-animation would fail a sheet that ends up fine, or pass
   // one that doesn't.
-  await locator.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  // Only animations that end: a loading shimmer repeats forever, and is
+  // cancelled (rejecting its promise) the moment the content arrives.
+  await locator.evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => undefined))
+    )
+  );
   const box = await locator.boundingBox();
   const viewport = page.viewportSize()!;
   expect(box, "element has no box").not.toBeNull();

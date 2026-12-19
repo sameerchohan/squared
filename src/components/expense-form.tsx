@@ -42,7 +42,12 @@ export type SplitType = "equal" | "exact" | "percentage";
  * produces is an exact split, so nothing downstream needs to know it exists.
  */
 type SplitMode = SplitType | "itemized";
-export type FormMember = { id: string; name: string };
+/**
+ * Someone who can be in a split. `invited` marks a friend invited to the
+ * group who hasn't joined yet: they can owe a share, but can't be the one who
+ * paid or cover anyone, and aren't included unless picked.
+ */
+export type FormMember = { id: string; name: string; invited?: boolean };
 /** Somebody on the trip with no account, whose share lands on their sponsor. */
 export type FormGuest = { id: string; name: string; sponsorUserId: string };
 
@@ -355,7 +360,7 @@ export function ExpenseForm({
   const [submitting, setSubmitting] = useState(false);
 
   const participants = useMemo(
-    () => selected ?? new Set(members.map((m) => m.id)),
+    () => selected ?? new Set(members.filter((m) => !m.invited).map((m) => m.id)),
     [selected, members]
   );
   const amountCents = parseDollarsToCents(amount);
@@ -620,7 +625,7 @@ export function ExpenseForm({
   /** Who may cover this member: anyone else here who is not covered already. */
   function coverCandidates(forId: string) {
     return members.filter(
-      (m) => m.id !== forId && participants.has(m.id) && !coveredBy[m.id]
+      (m) => !m.invited && m.id !== forId && participants.has(m.id) && !coveredBy[m.id]
     );
   }
 
@@ -858,7 +863,7 @@ export function ExpenseForm({
         <Field label="Paid by">
           {({ id }) => (
             <Select id={id} value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
-              {members.map((m) => (
+              {members.filter((m) => !m.invited).map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === meId ? "You" : m.name}
                 </option>
@@ -924,7 +929,7 @@ export function ExpenseForm({
                     >
                       {on && <CheckIcon className="h-2.5 w-2.5" />}
                     </span>
-                    {m.id === meId ? "You" : m.name}
+                    {m.id === meId ? "You" : m.name}{m.invited && <span className="ml-1 text-[11px] font-normal opacity-70">invited</span>}
                     {on && share !== 1 && (
                       <span className="tnum rounded-full bg-[var(--brand)] px-1.5 text-[11px] font-semibold text-[var(--on-brand)]">
                         &times;{share}
@@ -1029,7 +1034,7 @@ export function ExpenseForm({
                               className="h-7 w-7 shrink-0 text-[11px]"
                             />
                             <span className="min-w-0 flex-1 truncate text-[14px]">
-                              {m.id === meId ? "You" : m.name}
+                              {m.id === meId ? "You" : m.name}{m.invited && <span className="ml-1 text-[11px] font-normal opacity-70">invited</span>}
                             </span>
                           </div>
 
@@ -1119,7 +1124,7 @@ export function ExpenseForm({
                           />
                         </span>
                         <span className="min-w-0 flex-1 truncate text-[14px]">
-                          {m.id === meId ? "You" : m.name}
+                          {m.id === meId ? "You" : m.name}{m.invited && <span className="ml-1 text-[11px] font-normal opacity-70">invited</span>}
                         </span>
                         <span className="tnum shrink-0 text-[13px] font-medium sm:hidden">
                           {owed ? formatCents(owed) : ""}
@@ -1626,7 +1631,7 @@ export function ExpenseForm({
               <div key={m.id} className="flex items-center gap-3">
                 <Avatar name={m.name} className="h-7 w-7 text-[11px]" />
                 <span className="flex-1 truncate text-[14px]">
-                  {m.id === meId ? "You" : m.name}
+                  {m.id === meId ? "You" : m.name}{m.invited && <span className="ml-1 text-[11px] font-normal opacity-70">invited</span>}
                 </span>
                 <div className="relative w-32">
                   {splitType === "exact" && (

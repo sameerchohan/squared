@@ -95,6 +95,7 @@ export const PATCH = apiHandler(
           owedCents: s.owedCents,
           shareCount: s.shareCount,
           coveredBy: s.coveredBy,
+          invitationId: s.invitationId ?? null,
         }))
       );
 
