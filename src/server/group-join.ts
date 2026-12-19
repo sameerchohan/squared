@@ -1,6 +1,6 @@
 import { and, count, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { type DbTransaction } from "@/db";
-import { friendships, groupInvitations, groupMembers, groups, userBlocks, users } from "@/db/schema";
+import { expenseShares, expenses, friendships, groupInvitations, groupMembers, groups, userBlocks, users } from "@/db/schema";
 import { orderPair } from "@/lib/social";
 import { ApiError } from "./errors";
 
@@ -74,6 +74,14 @@ export async function joinGroupInTx(
           : eq(groupInvitations.inviteeUserId, userId)
       )
     );
+
+  // Any expense they were put in while invited is theirs now, even if that
+  // invite lapsed or was declined before they came in another way (a link):
+  // a member's share always counts.
+  await tx
+    .update(expenseShares)
+    .set({ invitationId: null })
+    .where(and(eq(expenseShares.userId, userId), inArray(expenseShares.expenseId, tx.select({ id: expenses.id }).from(expenses).where(eq(expenses.groupId, groupId)))));
 
   await befriendGroupmates(tx, userId, groupId);
   return { alreadyMember: false, groupName: group.name };

@@ -65,6 +65,15 @@ The code is 24 random bytes. Lookups use its SHA-256. So that any member can sho
 
 **The trade-off of joining without a tap.** Joining is a POST made by the join page after it loads, never a side effect of fetching the URL, and the app can't be framed. But a page anywhere can still navigate a signed-in person to a link it holds, and they'll join that group. The person who could do that is someone with the group's own link, the group is named on arrival, and leaving costs nothing at a zero balance; that was judged acceptable for the speed of one tap in a group chat. If it ever isn't, a "Join" button on the same page closes it.
 
+### Adding people sends invites, and no answer reveals who has an account
+Adding someone to a group is an invite they accept; nobody is put in a group without saying yes (a link is the other way in, and opening it is the yes). The add-people sheet lists only the signed-in person's own friends, built from their own groups, so it can't be used to look anyone up. Ids sent to the invite endpoint that aren't the sender's accepted friends are ignored.
+
+Every answer is counts only (`sent`, `alreadyInGroup`, `alreadyInvited`), the same for an address with an account and one without. An invite the recipient wouldn't take from the sender (they've blocked them, or only take invites from friends) is stored as `suppressed`: it's counted as sent, listed for the group as "Invited" and later "Didn't join" exactly like one that was ignored, and counted as "already invited" on a repeat, because answering "sent" a second time would itself reveal the block. A typed-address invite is never tied to an account until it's accepted, so declining it doesn't put a name in the inviter's list, and a typed invitee is never offered in the split picker, which would confirm the account exists.
+
+Only a friend invited by name can be put in an expense before joining, never as the payer or as someone covering another's share. If they decline or the invite lapses, the payer covers their part and the expense says so until someone re-splits it. If they come in later anyway (a link), every share they were put in counts again: a member's share always counts.
+
+Declining from the dashboard hides the invite at once and sends the decline five seconds later, so Undo needs no server round trip and no "undecline" state. Leaving the page inside those five seconds sends it on the way out.
+
 ### Browser tests run on a phone and a desktop, in both themes
 Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
 

@@ -1,13 +1,14 @@
 // Validating and resolving an expense split, shared by create and edit so the
 // two can never disagree about what a valid split is.
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
   groupGuests,
   groupMembers,
   type StoredItemization,
+  groupInvitations,
 } from "@/db/schema";
 import { CoverageError, MAX_SHARES_PER_PERSON } from "@/lib/coverage-rules";
 import { computeShareRows, SplitError, type ShareRow } from "@/lib/splits";
@@ -86,7 +87,8 @@ export const splitSchema = z.discriminatedUnion("type", [
 export type SplitInput = z.infer<typeof splitSchema>;
 
 export type ResolvedSplit = {
-  shares: ShareRow[];
+  /** invitationId is set on a share held for someone invited but not yet joined. */
+  shares: (ShareRow & { invitationId?: string | null })[];
   /** Guests counted in this expense, with the sponsor to record against them. */
   guests: { guestId: string; sponsorUserId: string }[];
   /** What gets written to expenses.split_type. */
@@ -117,8 +119,21 @@ export async function resolveSplit(
     .where(eq(groupMembers.groupId, groupId));
   const memberIds = new Set(memberRows.map((m) => m.userId));
 
+  // Friends invited to the group who haven't answered yet can be in a split
+  // (Sameer's call), so a dinner can be logged before everyone has joined.
+  // Only as people who owe: never paying, and never covering anyone.
+  const invitees = await pendingInvitees(groupId);
+  const participantIds = new Set([...memberIds, ...invitees.keys()]);
+  if (!memberIds.has(paidBy)) {
+    throw new ApiError(400, "Whoever paid has to be in the group, not just invited");
+  }
+  const linkInvitations = (r: ResolvedSplit): ResolvedSplit => ({
+    ...r,
+    shares: r.shares.map((sh) => ({ ...sh, invitationId: invitees.get(sh.userId) ?? null })),
+  });
+
   if (split.type === "itemized") {
-    return resolveItemized(groupId, paidBy, memberIds, split);
+    return linkInvitations(await resolveItemized(groupId, paidBy, participantIds, split));
   }
 
   const participants =
@@ -142,9 +157,14 @@ export async function resolveSplit(
         ]
       : split.shares.map((s) => s.userId);
 
-  for (const id of [paidBy, ...namedIds]) {
-    if (!memberIds.has(id)) {
+  for (const id of namedIds) {
+    if (!participantIds.has(id)) {
       throw new ApiError(400, "All participants must be group members");
+    }
+  }
+  for (const p of participants) {
+    if (p.coveredBy && !memberIds.has(p.coveredBy)) {
+      throw new ApiError(400, "Only someone in the group can cover another person's share");
     }
   }
 
@@ -175,7 +195,7 @@ export async function resolveSplit(
         ? { type: "equal", participants, guests }
         : split
     );
-    return { shares, guests, splitType: split.type };
+    return linkInvitations({ shares, guests, splitType: split.type });
   } catch (error) {
     // A split that does not add up is the caller's mistake, not a server
     // fault, and the message is written to be shown to a person as-is.
@@ -344,4 +364,20 @@ async function resolveGuests(
   }
 
   return rows.map((r) => ({ guestId: r.id, sponsorUserId: r.sponsorUserId }));
+}
+
+/** Invited friends still deciding: their user id, and the invitation their share hangs on. */
+async function pendingInvitees(groupId: string): Promise<Map<string, string>> {
+  const rows = await db
+    .select({ userId: groupInvitations.inviteeUserId, id: groupInvitations.id })
+    .from(groupInvitations)
+    .where(
+      and(
+        eq(groupInvitations.groupId, groupId),
+        eq(groupInvitations.status, "pending"),
+        isNotNull(groupInvitations.inviteeUserId),
+        sql`${groupInvitations.expiresAt} > now()`
+      )
+    );
+  return new Map(rows.map((r) => [r.userId!, r.id]));
 }

@@ -28,6 +28,9 @@ import { formatCents } from "@/lib/format";
 import type { SettlementOption } from "@/lib/settlement-modes";
 import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
 import type { Dashboard } from "@/server/group-data";
+import { AddPeopleSheet } from "@/components/add-people-sheet";
+import { InviteLinkDialog } from "./groups/[groupId]/invite-link";
+import { InvitesCard } from "./invites-card";
 
 type Me = {
   id: string;
@@ -64,8 +67,12 @@ export function DashboardView({
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(initial.user);
   const [groups, setGroups] = useState<GroupSummary[] | null>(initial.groups);
+  const [invites, setInvites] = useState<Dashboard["invitations"]>(initial.invitations);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"active" | "archived">("active");
+  // A group just made: offer to add people to it straight away.
+  const [addingTo, setAddingTo] = useState<{ id: string; name: string } | null>(null);
+  const [sharingTo, setSharingTo] = useState<{ id: string; name: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const [stripeNotice, setStripeNotice] = useState<string | null>(
@@ -119,11 +126,13 @@ export function DashboardView({
     Promise.all([
       api<{ user: Me }>("/api/auth/me"),
       api<{ groups: GroupSummary[] }>("/api/groups"),
+      api<{ invitations: Dashboard["invitations"] }>("/api/invitations"),
     ])
-      .then(([meRes, groupsRes]) => {
+      .then(([meRes, groupsRes, invitesRes]) => {
         if (cancelled) return;
         setMe(meRes.user);
         setGroups(groupsRes.groups);
+        setInvites(invitesRes.invitations);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -217,6 +226,7 @@ export function DashboardView({
           </div>
         )}
         {!me.emailVerified && <VerifyEmailNotice email={me.email} />}
+        <InvitesCard invites={invites} onChanged={reload} />
         {initial.features.stripePayments && (
           <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
         )}
@@ -343,9 +353,30 @@ export function DashboardView({
             )}
           </Card>
 
-          <CreateGroupCard onCreated={reload} stripeAvailable={initial.features.stripePayments} />
+          <CreateGroupCard
+            onCreated={(group) => {
+              reload();
+              setAddingTo(group);
+            }}
+            stripeAvailable={initial.features.stripePayments}
+          />
         </div>
       </div>
+      {addingTo && (
+        <AddPeopleSheet
+          groupId={addingTo.id}
+          groupName={addingTo.name}
+          open
+          dismissLabel="Skip for now"
+          onClose={() => setAddingTo(null)}
+          onSent={() => router.push(`/groups/${addingTo.id}`)}
+          onShareLink={() => {
+            setSharingTo(addingTo);
+            setAddingTo(null);
+          }}
+        />
+      )}
+      {sharingTo && <InviteLinkDialog groupId={sharingTo.id} groupName={sharingTo.name} isOwner onClose={() => setSharingTo(null)} />}
     </AppShell>
   );
 }
@@ -354,7 +385,7 @@ function CreateGroupCard({
   onCreated,
   stripeAvailable,
 }: {
-  onCreated: () => void;
+  onCreated: (group: { id: string; name: string }) => void;
   stripeAvailable: boolean;
 }) {
   const [name, setName] = useState("");
@@ -376,13 +407,13 @@ function CreateGroupCard({
     setFieldError(undefined);
     setSubmitting(true);
     try {
-      await api("/api/groups", {
+      const { group } = await api<{ group: { id: string; name: string } }>("/api/groups", {
         method: "POST",
         body: { name: name.trim(), settlementOptions: options },
       });
       setName("");
       setOptions(["payment_app"]);
-      onCreated();
+      onCreated(group);
       setJustCreated(true);
       setTimeout(() => setJustCreated(false), 2500);
     } catch (e) {
@@ -608,3 +639,4 @@ function VerifyEmailNotice({ email }: { email: string }) {
     </section>
   );
 }
+

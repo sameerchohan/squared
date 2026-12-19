@@ -57,6 +57,7 @@ export const POST = apiHandler(
           owedCents: s.owedCents,
           shareCount: s.shareCount,
           coveredBy: s.coveredBy,
+          invitationId: s.invitationId ?? null,
         }))
       );
       if (guests.length > 0) {

@@ -104,6 +104,7 @@ describe("the pay dialog", () => {
     const dialog = await screen.findByRole("dialog");
     // As a person would: the options appear, then they edit the amount.
     await within(dialog).findByRole("button", { name: /Pay with Cash App/ });
+    await waitFor(() => expect(dialog).toHaveFocus());
     const amount = within(dialog).getByLabelText("Amount");
     await userEvent.clear(amount);
     await userEvent.type(amount, "60.01");
@@ -144,6 +145,8 @@ describe("paying by bank (dev only)", () => {
   it("updates the fee for a partial payment", async () => {
     renderCard([member(ME), member(ALEX, {}, "active")], ["trust", "ach"]);
     await userEvent.click(screen.getByRole("button", { name: "Pay by bank" }));
+    // The dialog takes focus a moment after opening; a person types after that.
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
     const amount = screen.getByLabelText("Amount");
     await userEvent.clear(amount);
     await userEvent.type(amount, "1");
@@ -201,6 +204,7 @@ describe("confirming as the payee", () => {
     renderPending();
     await userEvent.click(screen.getByRole("button", { name: "Didn't get it" }));
     const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveFocus());
     await userEvent.click(within(dialog).getByLabelText("Something else"));
     const field = within(dialog).getByLabelText("What happened?");
     await userEvent.click(field);

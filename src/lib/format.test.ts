@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countMoneyParts, formatCents, parseDollarsToCents, parseMoneySum, centsToDecimal } from "./format";
+import { countMoneyParts, formatCents, parseDollarsToCents, parseMoneySum, centsToDecimal, timeAgo } from "./format";
 
 describe("parseMoneySum", () => {
   it("adds up several amounts typed into one field", () => {
@@ -82,5 +82,24 @@ describe("centsToDecimal", () => {
     expect(() => centsToDecimal(1.5)).toThrow(RangeError);
     expect(() => centsToDecimal(Number.MAX_SAFE_INTEGER + 1)).toThrow(RangeError);
     expect(() => centsToDecimal(Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe("timeAgo", () => {
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  const ago = (sec: number) => timeAgo(new Date(now - sec * 1000).toISOString(), now);
+  it("rounds down at each unit boundary", () => {
+    expect(ago(0)).toBe("just now");
+    expect(ago(59)).toBe("just now");
+    expect(ago(60)).toBe("1m ago");
+    expect(ago(3599)).toBe("59m ago");
+    expect(ago(3600)).toBe("1h ago");
+    expect(ago(86399)).toBe("23h ago");
+    expect(ago(86400)).toBe("1d ago");
+    expect(ago(86400 * 7 - 1)).toBe("6d ago");
+    expect(ago(86400 * 7)).toBe("1w ago");
+  });
+  it("treats a future time as just now", () => {
+    expect(ago(-500)).toBe("just now");
   });
 });

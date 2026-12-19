@@ -579,3 +579,87 @@ The same check showed one thing working that wasn't expected to need the lock: t
 **Fix.** `terraform-plan` now runs on pull requests from this repository and on pushes to `main`, and is skipped on pushes to `dev`. Nothing loses coverage: every change is planned on its PR into `dev` and again on the release PR into `main`. The AWS trust policy stays as narrow as it was.
 
 **Lesson.** A pipeline has more than one trigger. After changing when CI runs, watch the runs it newly creates, not only the PR checks already being watched.
+
+---
+
+## 44. Inviting an address twice would have revealed a block
+
+**Symptom.** Reviewing the invite endpoint before writing its tests: the first invite to a typed address answers `sent: 1` whether or not it was suppressed. A second invite to the same address answered `alreadyInvited: 1` when the first was a real pending invite, but `sent: 1` again when the first had been suppressed.
+
+**Diagnosis.** The "already invited" check looked only at `status = 'pending'`. A suppressed invite (the recipient blocked the sender, or takes invites only from friends) didn't count, so each repeat stored another suppressed row and answered "sent". Anyone could send an address twice and compare the answers to learn that it belongs to a Squared account that has blocked them.
+
+**Fix.** The check, and the step that closes lapsed invites before a fresh one, now treat `suppressed` like `pending`. A test sends two addresses twice, one plain and one belonging to someone who blocked the sender, and requires both repeats to answer `alreadyInvited: 2`. It fails with the old query.
+
+**Lesson.** Making the first answer look the same isn't enough to stop enumeration. Every follow-up answer has to look the same too.
+
+---
+
+## 45. Undo on a declined invite would have declined it anyway
+
+**Symptom.** A component test for the dashboard's Invites card pressed Decline, then Undo, waited ten seconds and expected no request. The first version of the card sent the decline the moment Undo was pressed.
+
+**Diagnosis.** Decline is held for five seconds so it can be undone, and a decline still waiting is sent if the page is left. That "on leaving" send was an effect cleanup depending on the waiting decline. React runs a cleanup whenever its dependencies change, not only on unmount. Undo cleared the waiting decline, which changed the dependency, which ran the cleanup, which sent the decline. The timer firing normally caused the same thing, so it would also have been sent twice.
+
+**Fix.** The waiting decline is mirrored in a ref, and the unmount-only effect reads the ref. Five tests cover the timing: nothing is sent before five seconds, exactly one request after; Undo sends nothing, ever; a second decline sends the first straight away; leaving mid-wait sends once; leaving afterwards sends nothing more. Putting the old effect back fails four of them.
+
+**Lesson.** An effect cleanup isn't an unmount handler unless its dependency list is empty. The same mistake as entry 41, from the other direction.
+
+---
+
+## 46. A canceled invite came back as "Didn't join"
+
+**Symptom.** The new invitations browser test canceled an invite from the Members card, then expected the Invited list to be gone. The list stayed, now showing the address as "Didn't join" with an Invite again button.
+
+**Diagnosis.** The group's invite list showed everything not accepted that had been answered in the last 30 days, so the "didn't join" rows covered declines, lapses, and the cancel the owner had just made.
+
+**Fix.** Canceled invites aren't listed. They were withdrawn on purpose, or replaced by a fresh invite. The DB test for canceling now checks the list is empty.
+
+**Lesson.** "Every state except X" lists pick up states added later. Name the states a list is for.
+
+---
+
+## 47. Joining by link after declining left old expenses on the payer
+
+**Symptom.** Working through the decline rules: a friend put in an expense while invited declines, so the payer covers their part. If they later join through the group's link, the expense still said they "didn't join" and the payer still covered them, although they were now a member.
+
+**Diagnosis.** A share counts if it has no invitation, or its invitation is pending or accepted. Joining by link accepts only a *pending* invite, so the declined one stayed declined, and the share stayed tied to it.
+
+**Fix.** Joining a group, by link or by accepting, clears the invitation from every share the new member holds in that group, so a member's share always counts. A test declines, joins by link, and checks the balance and the flag. It fails without the change.
+
+**Lesson.** When a record's meaning depends on another record's status, check every path that changes that status, not only the one being built.
+
+---
+
+## 48. Three component tests failed about one run in ten
+
+**Symptom.** While recounting tests for this PR, the unit suite failed once in nine runs, then passed. Repeated runs found three tests that each failed now and then: two in the pay dialogs ("updates the fee for a partial payment", typing an amount) and one in the decline dialog (pasting a long reason). A new add-people test failed the same way on its first run.
+
+**Diagnosis.** `Dialog` moves focus to its panel 20 ms after it opens, on purpose, so a phone doesn't open the keyboard before the title has been read. The tests opened a dialog and started typing straight away. When the suite was busy, the 20 ms timer fired mid-typing, and the remaining keystrokes went to the panel. A person can't type within 20 ms of a dialog opening, so the app was fine. The tests were racing a timer.
+
+**Fix.** Every test that types into a dialog first waits for the dialog to take focus, the way the dialog regression test already did. Fifteen repeated runs of the affected files, and six of the full suite, all passed.
+
+**Lesson.** A test that passes most of the time is a race nobody has looked at yet. Repeat the suite before trusting a count.
+
+---
+
+## 49. Avatars in the Invited list had no size
+
+**Symptom.** Screenshots of the Members card at 375px showed the avatars in the new Invited list as thin slivers, with the initials spilling out ("DK", and "N" for a typed address). They looked fine in the unit tests and at desktop width.
+
+**Diagnosis.** `Avatar` uses its `className` *instead of* its default `h-8 w-8`, not on top of it. The Invited rows passed `className="opacity-60"` to fade invitees, which dropped the size. The avatar then took only the width its text needed, and a long name or address squeezed it further. jsdom doesn't lay anything out, and no browser test measured the avatar.
+
+**Fix.** The Invited rows pass `h-8 w-8 opacity-60`. Every other `Avatar` with a `className` already gives a size (checked with a grep). The invitations browser test now asserts each Invited avatar is at least 30×30 px on phone and desktop, in both themes.
+
+**Lesson.** Look at the screenshots, not just the test counts. A prop that replaces a default instead of adding to it is easy to misuse, so the test now checks the size on screen.
+
+---
+
+## 50. The on-screen check measured a sheet before it finished rising
+
+**Symptom.** On CI, the first invitations test failed on the phone: the sheet's Send button was "below the screen", 744.6px against a 740px viewport. It passed locally, and passed on the retry in dark mode.
+
+**Diagnosis.** `expectFullyVisible` waits for animations to finish before measuring, but it asked only the element and its children (`getAnimations({ subtree: true })`). A phone sheet's 16px rise runs on the panel that contains the button, so nothing was waited for. On the slower CI runner the button was measured with about 4px of the rise left. Earlier tests passed this check on whole dialogs, where the animation is on the element itself.
+
+**Fix.** The helper waits for every finite animation in the document before measuring. This also covers any test that checks a control inside an animating container.
+
+**Lesson.** "Wait for animations" has to include the ones on the element's ancestors. A check that passes on a fast machine and fails on a slow one is timing-dependent, not flaky.

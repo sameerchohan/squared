@@ -3,6 +3,7 @@ import { db, type DbTransaction } from "@/db";
 import { expenses, expenseShares, settlements } from "@/db/schema";
 import { computeNetBalances } from "@/lib/balances";
 import { settlementCountsFilter } from "./group-data";
+import { shareCountsFilter } from "./share-counting";
 
 /**
  * The net position of every member of a group, computed the same way the
@@ -22,7 +23,7 @@ export async function groupNetBalances(
     })
     .from(expenseShares)
     .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
-    .where(eq(expenses.groupId, groupId));
+    .where(and(eq(expenses.groupId, groupId), shareCountsFilter()));
 
   const settlementRows = await executor
     .select({
