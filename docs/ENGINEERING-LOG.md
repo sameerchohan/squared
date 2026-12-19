@@ -651,3 +651,15 @@ The same check showed one thing working that wasn't expected to need the lock: t
 **Fix.** The Invited rows pass `h-8 w-8 opacity-60`. Every other `Avatar` with a `className` already gives a size (checked with a grep). The invitations browser test now asserts each Invited avatar is at least 30×30 px on phone and desktop, in both themes.
 
 **Lesson.** Look at the screenshots, not just the test counts. A prop that replaces a default instead of adding to it is easy to misuse, so the test now checks the size on screen.
+
+---
+
+## 50. The on-screen check measured a sheet before it finished rising
+
+**Symptom.** On CI, the first invitations test failed on the phone: the sheet's Send button was "below the screen", 744.6px against a 740px viewport. It passed locally, and passed on the retry in dark mode.
+
+**Diagnosis.** `expectFullyVisible` waits for animations to finish before measuring, but it asked only the element and its children (`getAnimations({ subtree: true })`). A phone sheet's 16px rise runs on the panel that contains the button, so nothing was waited for. On the slower CI runner the button was measured with about 4px of the rise left. Earlier tests passed this check on whole dialogs, where the animation is on the element itself.
+
+**Fix.** The helper waits for every finite animation in the document before measuring. This also covers any test that checks a control inside an animating container.
+
+**Lesson.** "Wait for animations" has to include the ones on the element's ancestors. A check that passes on a fast machine and fails on a slow one is timing-dependent, not flaky.

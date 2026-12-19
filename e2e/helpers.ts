@@ -81,12 +81,15 @@ export async function expectFullyVisible(page: Page, locator: Locator) {
   // Measure where it comes to rest: a phone sheet rises 16px into place, and
   // a box taken mid-animation would fail a sheet that ends up fine, or pass
   // one that doesn't.
+  // Every animation on the page, not just the element's own: the rise runs on
+  // the sheet that *contains* the button, so waiting on the button alone
+  // measured it mid-rise on a slow CI runner (engineering log 50).
   // Only animations that end: a loading shimmer repeats forever, and is
   // cancelled (rejecting its promise) the moment the content arrives.
   await locator.evaluate((el) =>
     Promise.all(
-      el
-        .getAnimations({ subtree: true })
+      el.ownerDocument
+        .getAnimations()
         .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
         .map((a) => a.finished.catch(() => undefined))
     )
