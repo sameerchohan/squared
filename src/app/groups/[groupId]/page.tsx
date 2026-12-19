@@ -13,10 +13,13 @@ import { GroupView } from "./group-view";
  */
 export default async function GroupPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ groupId: string }>;
+  searchParams: Promise<{ joined?: string | string[] }>;
 }) {
   const { groupId } = await params;
+  const { joined } = await searchParams;
   const userId = await getSessionUserId();
   if (!userId) redirect("/login");
 
@@ -39,6 +42,6 @@ export default async function GroupPage({
   }
 
   return (
-    <GroupView groupId={groupId} initial={initial} initialError={initialError} />
+    <GroupView groupId={groupId} initial={initial} initialError={initialError} justJoined={joined === "1"} />
   );
 }

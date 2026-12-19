@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { hashInviteCode, isWellFormedCode, newInviteCode } from "./invite-codes";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decryptInviteCode, encryptInviteCode, hashInviteCode, isWellFormedCode, newInviteCode } from "./invite-codes";
 
 describe("invite codes", () => {
   it("are 32 url-safe characters, different every time", () => {
@@ -18,5 +18,32 @@ describe("invite codes", () => {
     for (const bad of ["", "short", "a".repeat(33), "a".repeat(31) + "/", "../../etc/passwd" + "a".repeat(16)]) {
       expect(isWellFormedCode(bad), bad).toBe(false);
     }
+  });
+});
+
+describe("stored codes", () => {
+  beforeEach(() => vi.stubEnv("JWT_SECRET", "test-secret-0123456789"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("decrypt back to the code, and never contain it", () => {
+    const { code } = newInviteCode();
+    const stored = encryptInviteCode(code);
+    expect(stored).not.toContain(code);
+    expect(decryptInviteCode(stored)).toBe(code);
+  });
+
+  it("differ every time, even for the same code", () => {
+    const { code } = newInviteCode();
+    expect(encryptInviteCode(code)).not.toBe(encryptInviteCode(code));
+  });
+
+  it("refuse anything tampered with, or encrypted under another secret", () => {
+    const stored = encryptInviteCode(newInviteCode().code);
+    const [iv, tag, body] = stored.split(".");
+    const flipped = body.slice(0, -2) + (body.endsWith("A") ? "BA" : "AA");
+    expect(decryptInviteCode([iv, tag, flipped].join("."))).toBeNull();
+    expect(decryptInviteCode("garbage")).toBeNull();
+    vi.stubEnv("JWT_SECRET", "another-secret-xxxxxxx");
+    expect(decryptInviteCode(stored)).toBeNull();
   });
 });

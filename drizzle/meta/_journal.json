@@ -78,6 +78,13 @@
       "when": 1797635878780,
       "tag": "0010_friends_and_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797636681882,
+      "tag": "0011_invite_link_ciphertext",
+      "breakpoints": true
     }
   ]
 }
