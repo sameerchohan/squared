@@ -663,3 +663,19 @@ The same check showed one thing working that wasn't expected to need the lock: t
 **Fix.** The helper waits for every finite animation in the document before measuring. This also covers any test that checks a control inside an animating container.
 
 **Lesson.** "Wait for animations" has to include the ones on the element's ancestors. A check that passes on a fast machine and fails on a slow one is timing-dependent, not flaky.
+
+---
+
+## 51. The add-people sheet pushed Send off a phone screen
+
+**Symptom.** Running the invitations browser test against dev, the phone check failed: the sheet's Send button's bottom edge was at 752px on a 740px screen. With a few friends listed, the sheet grew taller than the screen and Send and Cancel ended up below the bottom edge. With 10 friends, Send was at 1466px. I had missed it in my own PR D screenshots: the button was half cut off at the bottom edge and I read it as fine.
+
+**Diagnosis.** The sheet's search row and footer were `position: sticky`, meant to stay put while the list scrolled. But the Dialog panel has `overflow: hidden` for its rounded corners. A sticky element sticks within its nearest scrolling or clipping ancestor, here the panel, which never scrolls. So nothing stuck: the whole sheet scrolled as one block inside the overlay. Locally the test passed by a few pixels, because the friend list was one row shorter.
+
+**Fix.** The sheet is capped at `100dvh − 9rem` on a phone and `100dvh − 12rem` from `sm` up. Search and footer don't shrink. Only the list between them scrolls (`min-h-0 flex-1 overflow-y-auto`). A new browser test gives one person 10 friends and checks, on phone and desktop in both themes, that:
+- Search and Send are fully on screen;
+- the last friend can be reached by keyboard and scrolls into view inside the sheet.
+
+On the unfixed build the test fails (Send at 1466px); on the fixed build it passes.
+
+**Lesson.** `sticky` inside an `overflow: hidden` parent doesn't stick. For a sheet with a fixed header and footer, cap the height and scroll the middle. And test with realistic data: one or two friends hid the bug, ten exposed it.

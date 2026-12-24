@@ -151,7 +151,7 @@ npm test                    # 560 Vitest cases, no database needed
 TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
   npm run test:db           # 299 cases against real Postgres (wipes that database)
 npx playwright install chromium && npm run build
-npm run test:e2e            # 25 browser tests × phone/desktop × light/dark, against DATABASE_URL
+npm run test:e2e            # 26 browser tests × phone/desktop × light/dark, against DATABASE_URL
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```

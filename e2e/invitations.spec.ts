@@ -63,6 +63,34 @@ test("add a friend and a new address from the Members card; the friend joins fro
   await expect(page.getByRole("region", { name: "Invited" })).toHaveCount(0);
 });
 
+test("with many friends, the list scrolls and Send stays on screen", async ({ browser }) => {
+  const alex = await person(browser, "Alex");
+  const friends = [];
+  for (let i = 0; i < 10; i++) friends.push(await person(browser, `Friend ${String.fromCharCode(65 + i)}`));
+  const earlier = await groupWithDebt(alex, [], { name: "Big trip" });
+  await joinViaLink(alex, earlier.id, friends);
+  const group = await groupWithDebt(alex, [], { name: "Next trip" });
+
+  const page = alex.page;
+  await page.goto(`/groups/${group.id}`);
+  await scrollDown(page);
+  await openMembers(page);
+  await page.getByRole("button", { name: "Add people" }).evaluate((el: HTMLElement) => el.click());
+  const sheet = page.getByRole("dialog", { name: "Add people to Next trip" });
+  await expect(sheet.getByRole("region", { name: "All friends" })).toContainText("Friend J");
+  await expectFullyVisible(page, sheet.getByRole("button", { name: /^Send/ }));
+  await expectFullyVisible(page, sheet.getByRole("textbox", { name: "Search friends or enter an email" }));
+
+  // The last friend is reachable by keyboard and scrolls into view inside the sheet.
+  const last = sheet.getByRole("region", { name: "All friends" }).getByRole("checkbox", { name: /Friend J/ });
+  await last.focus();
+  await page.keyboard.press("Space");
+  await expect(sheet.getByRole("button", { name: "Send invite" })).toBeEnabled();
+  await expectFullyVisible(page, last);
+  await expectFullyVisible(page, sheet.getByRole("button", { name: "Send invite" }));
+  await expectNoSideways(page);
+});
+
 test("a new group offers to add people straight away, or share its link", async ({ browser }) => {
   const alex = await person(browser, "Alex");
   const page = alex.page;

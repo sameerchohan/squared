@@ -142,8 +142,12 @@ export function AddPeopleSheet({
 
   return (
     <Dialog open={open} onClose={() => !sending && onClose()} title={`Add people to ${groupName}`} description="They'll see an invite in Squared and join when they accept.">
-      <div className="flex flex-col">
-        <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface)] p-4">
+      {/* The panel clips its overflow, so "sticky" would never stick: instead the
+          sheet is capped below the screen height and only the list scrolls,
+          keeping the search and the Send button in reach with any number of
+          friends (engineering log 51). */}
+      <div className="flex max-h-[calc(100dvh-9rem)] flex-col sm:max-h-[calc(100dvh-12rem)]">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface)] p-4">
           <input
             ref={searchRef}
             type="text"
@@ -204,7 +208,7 @@ export function AddPeopleSheet({
           {note && <p className="text-[12px] text-[var(--warning)]">{note}</p>}
         </div>
 
-        <div className="flex flex-col gap-5 p-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain p-4">
           {!data && !error && (
             <div className="flex flex-col gap-2" aria-hidden="true">
               {[0, 1, 2].map((i) => (
@@ -306,7 +310,7 @@ export function AddPeopleSheet({
           {error && <Alert>{error}</Alert>}
         </div>
 
-        <div className="sticky bottom-0 flex flex-col gap-2 border-t border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="flex shrink-0 flex-col gap-2 border-t border-[var(--border)] bg-[var(--surface)] p-4">
           {onShareLink && (
             <button type="button" onClick={onShareLink} className="min-h-11 self-start text-[13px] font-medium text-[var(--brand)] underline underline-offset-2">
               Or share the group&apos;s invite link
