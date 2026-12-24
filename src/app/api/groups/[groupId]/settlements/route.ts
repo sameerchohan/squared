@@ -109,7 +109,7 @@ export const POST = apiHandler(
         // Checked again under the lock: archiving takes the same lock, so a
         // group archived after the check at the top can't take a payment.
         if (group.archivedAt) {
-          throw new ApiError(409, "This group is archived, so it's read-only. Its creator can restore it to make changes.");
+          throw new ApiError(409, "This group is archived, so it's read-only. Its owner can restore it to make changes.");
         }
         const option = OPTION_FOR_METHOD[method];
         if (!canUse(group.settings, option, { stripeAvailable })) {

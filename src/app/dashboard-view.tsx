@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, Stat } from "@/components/app-shell";
 import { NavArrow } from "@/components/nav-arrow";
 import {
@@ -28,12 +28,17 @@ import { formatCents } from "@/lib/format";
 import type { SettlementOption } from "@/lib/settlement-modes";
 import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
 import type { Dashboard } from "@/server/group-data";
+import { AddPeopleSheet } from "@/components/add-people-sheet";
+import { InviteLinkDialog } from "./groups/[groupId]/invite-link";
+import { InvitesCard } from "./invites-card";
 
 type Me = {
   id: string;
   email: string;
   name: string;
   stripeOnboardingStatus: string;
+  emailVerified: boolean;
+  waiting?: number;
 };
 type GroupSummary = {
   id: string;
@@ -53,8 +58,11 @@ export function DashboardView({
   initial,
   stripeReturn,
   deletedName = null,
+  startWith = null,
 }: {
   initial: Dashboard;
+  /** A friend picked from the Friends page to start a group with. */
+  startWith?: { id: string; name: string } | null;
   /** The name of a group just deleted, to say so once. */
   deletedName?: string | null;
   /** Set when Stripe has just sent the user back from onboarding. */
@@ -63,8 +71,13 @@ export function DashboardView({
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(initial.user);
   const [groups, setGroups] = useState<GroupSummary[] | null>(initial.groups);
+  const [invites, setInvites] = useState<Dashboard["invitations"]>(initial.invitations);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"active" | "archived">("active");
+  // A group just made: offer to add people to it straight away.
+  const [addingTo, setAddingTo] = useState<{ id: string; name: string } | null>(null);
+  const [startingWith, setStartingWith] = useState(startWith);
+  const [sharingTo, setSharingTo] = useState<{ id: string; name: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const [stripeNotice, setStripeNotice] = useState<string | null>(
@@ -118,11 +131,13 @@ export function DashboardView({
     Promise.all([
       api<{ user: Me }>("/api/auth/me"),
       api<{ groups: GroupSummary[] }>("/api/groups"),
+      api<{ invitations: Dashboard["invitations"] }>("/api/invitations"),
     ])
-      .then(([meRes, groupsRes]) => {
+      .then(([meRes, groupsRes, invitesRes]) => {
         if (cancelled) return;
         setMe(meRes.user);
         setGroups(groupsRes.groups);
+        setInvites(invitesRes.invitations);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -215,6 +230,8 @@ export function DashboardView({
             <Alert tone="warning">{stripeNotice}</Alert>
           </div>
         )}
+        {!me.emailVerified && <VerifyEmailNotice email={me.email} />}
+        <InvitesCard invites={invites} onChanged={reload} />
         {initial.features.stripePayments && (
           <PaymentSetupCard status={me.stripeOnboardingStatus} onChanged={reload} />
         )}
@@ -341,9 +358,35 @@ export function DashboardView({
             )}
           </Card>
 
-          <CreateGroupCard onCreated={reload} stripeAvailable={initial.features.stripePayments} />
+          <CreateGroupCard
+            startWith={startingWith}
+            onCreated={(group) => {
+              reload();
+              setAddingTo(group);
+            }}
+            stripeAvailable={initial.features.stripePayments}
+          />
         </div>
       </div>
+      {addingTo && (
+        <AddPeopleSheet
+          groupId={addingTo.id}
+          groupName={addingTo.name}
+          open
+          dismissLabel="Skip for now"
+          preselect={startingWith ? [startingWith.id] : []}
+          onClose={() => {
+            setAddingTo(null);
+            setStartingWith(null);
+          }}
+          onSent={() => router.push(`/groups/${addingTo.id}`)}
+          onShareLink={() => {
+            setSharingTo(addingTo);
+            setAddingTo(null);
+          }}
+        />
+      )}
+      {sharingTo && <InviteLinkDialog groupId={sharingTo.id} groupName={sharingTo.name} isOwner onClose={() => setSharingTo(null)} />}
     </AppShell>
   );
 }
@@ -351,10 +394,19 @@ export function DashboardView({
 function CreateGroupCard({
   onCreated,
   stripeAvailable,
+  startWith = null,
 }: {
-  onCreated: () => void;
+  onCreated: (group: { id: string; name: string }) => void;
   stripeAvailable: boolean;
+  startWith?: { id: string; name: string } | null;
 }) {
+  const nameRef = useRef<HTMLInputElement>(null);
+  // Arriving from "Start a group with…": straight to the name.
+  useEffect(() => {
+    if (!startWith) return;
+    nameRef.current?.scrollIntoView({ block: "center" });
+    nameRef.current?.focus({ preventScroll: true });
+  }, [startWith]);
   const [name, setName] = useState("");
   // Payment app by default: real money through apps people already use,
   // confirmed by whoever it was sent to.
@@ -374,13 +426,13 @@ function CreateGroupCard({
     setFieldError(undefined);
     setSubmitting(true);
     try {
-      await api("/api/groups", {
+      const { group } = await api<{ group: { id: string; name: string } }>("/api/groups", {
         method: "POST",
         body: { name: name.trim(), settlementOptions: options },
       });
       setName("");
       setOptions(["payment_app"]);
-      onCreated();
+      onCreated(group);
       setJustCreated(true);
       setTimeout(() => setJustCreated(false), 2500);
     } catch (e) {
@@ -395,6 +447,11 @@ function CreateGroupCard({
       <CardHeader title="New group" description="A trip, an apartment, a dinner club." />
       <form onSubmit={submit} noValidate className="flex flex-col gap-4 p-5">
         {formError && <Alert>{formError}</Alert>}
+        {startWith && (
+          <p className="rounded-lg bg-[var(--brand-subtle)] px-3 py-2 text-[13px] text-[var(--text)]">
+            Starting a group with <span className="font-medium">{startWith.name}</span>. Name it, and you can invite them next.
+          </p>
+        )}
         {justCreated && (
           <div className="flex items-center gap-2 rounded-lg border border-[var(--positive)]/25 bg-[var(--positive-subtle)] px-3 py-2 text-[13px] text-[var(--positive)]">
             <CheckIcon className="h-4 w-4" />
@@ -404,6 +461,7 @@ function CreateGroupCard({
         <Field label="Group name" error={fieldError} required>
           {({ id, describedBy, invalid }) => (
             <Input
+              ref={nameRef}
               id={id}
               aria-describedby={describedBy}
               placeholder="Barcelona trip"
@@ -559,3 +617,51 @@ function PaymentSetupCard({
     </Card>
   );
 }
+
+/**
+ * Until the address is confirmed, once, this stays on the dashboard. It isn't
+ * dismissible: confirming is the only way to make it go, and it's one click
+ * in an email.
+ */
+function VerifyEmailNotice({ email }: { email: string }) {
+  const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section
+      aria-label="Confirm your email"
+      className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--warning)]/30 bg-[var(--warning-subtle)] px-4 py-3"
+    >
+      <p className="min-w-0 flex-1 text-[14px] leading-relaxed">
+        <span className="font-medium">Confirm your email.</span>{" "}
+        <span className="text-[var(--text-muted)]">
+          {state === "sent"
+            ? `Sent. Check ${email} for the link.`
+            : `We sent a link to ${email}. You only need to do this once.`}
+        </span>
+        {error && <span className="block text-[var(--negative)]">{error}</span>}
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="h-11 w-full sm:h-9 sm:w-auto"
+        loading={state === "sending"}
+        disabled={state === "sent"}
+        onClick={async () => {
+          setState("sending");
+          setError(null);
+          try {
+            const res = await api<{ alreadyVerified: boolean }>("/api/auth/verify-email", { method: "POST" });
+            if (res.alreadyVerified) window.location.reload();
+            else setState("sent");
+          } catch (e) {
+            setState("error");
+            setError(e instanceof Error ? e.message : "Couldn't send it.");
+          }
+        }}
+      >
+        {state === "sent" ? "Sent" : "Send the link again"}
+      </Button>
+    </section>
+  );
+}
+

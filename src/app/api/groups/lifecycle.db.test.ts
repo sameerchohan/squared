@@ -20,7 +20,7 @@ const R = {
   expense: await import("./[groupId]/expenses/[expenseId]/route"),
   guests: await import("./[groupId]/guests/route"),
   guest: await import("./[groupId]/guests/[guestId]/route"),
-  members: await import("./[groupId]/members/route"),
+  invitations: await import("./[groupId]/invitations/route"),
   member: await import("./[groupId]/members/[userId]/route"),
   remind: await import("./[groupId]/members/[userId]/remind/route"),
   settlements: await import("./[groupId]/settlements/route"),
@@ -58,7 +58,7 @@ describe("archiving", () => {
     const { blair, group } = await settled();
     expect(await archive(blair.id, group.id)).toMatchObject({
       status: 403,
-      body: { error: "Only the group's creator can archive or delete it." },
+      body: { error: "Only the group's owner can archive or delete it." },
     });
     const outsider = await makeUser();
     expect((await archive(outsider.id, group.id)).status).toBe(404);
@@ -125,7 +125,7 @@ describe("an archived group is read-only", () => {
       "add guest": call(R.guests.POST, { as: alex.id, params: p, body: { name: "x", sponsorUserId: alex.id } }),
       "edit guest": call(R.guest.PATCH, { as: alex.id, method: "PATCH", params: { ...p, guestId: guest.id }, body: { name: "y" } }),
       "remove guest": call(R.guest.DELETE, { as: alex.id, method: "DELETE", params: { ...p, guestId: guest.id } }),
-      "add member": call(R.members.POST, { as: alex.id, params: p, body: { email: "someone@example.com" } }),
+      "invite": call(R.invitations.POST, { as: alex.id, params: p, body: { emails: ["someone@example.com"] } }),
       "remove member": call(R.member.DELETE, { as: alex.id, method: "DELETE", params: { ...p, userId: blair.id } }),
       "leave": call(R.member.DELETE, { as: blair.id, method: "DELETE", params: { ...p, userId: blair.id } }),
       "remind": call(R.remind.POST, { as: blair.id, params: { ...p, userId: alex.id }, body: {} }),
@@ -138,7 +138,7 @@ describe("an archived group is read-only", () => {
     for (const [name, attempt] of Object.entries(attempts)) {
       const res = await attempt;
       expect(res.status, name).toBe(409);
-      expect(res.body.error, name).toBe("This group is archived, so it's read-only. Its creator can restore it to make changes.");
+      expect(res.body.error, name).toBe("This group is archived, so it's read-only. Its owner can restore it to make changes.");
     }
   });
 

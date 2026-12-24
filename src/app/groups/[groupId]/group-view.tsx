@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppShell, Stat } from "@/components/app-shell";
 import {
   Alert,
@@ -22,7 +22,7 @@ import {
   Skeleton,
   cx,
 } from "@/components/ui";
-import { ExpenseForm } from "@/components/expense-form";
+import { ExpenseForm, type FormMember } from "@/components/expense-form";
 import { NavArrow } from "@/components/nav-arrow";
 import {
   AlertIcon,
@@ -40,12 +40,14 @@ import {
 import { api, UnauthorizedError } from "@/lib/client";
 import type { StoredItemization } from "@/db/schema";
 import { canModifyExpense } from "@/lib/expense-rules";
-import { formatCents } from "@/lib/format";
+import { formatCents, timeAgo } from "@/lib/format";
 import type { ScannedReceipt } from "@/lib/scanned-receipt";
 import type { SettlementOption } from "@/lib/settlement-modes";
 import { describeSettlement } from "@/lib/settlement-ui";
 import { SettlementOptionsPicker } from "@/components/settlement-options-picker";
 import { PendingConfirmations, SettleUpCard, type SettleMember } from "./settle-up";
+import { InviteLinkButton, InviteLinkDialog } from "./invite-link";
+import { AddPeopleSheet, describeInviteResult, type InviteResult } from "@/components/add-people-sheet";
 import type { Features, GroupOverview } from "@/server/group-data";
 
 type Me = { id: string; name: string; email: string };
@@ -57,6 +59,7 @@ type Group = {
   settlementOptions: SettlementOption[];
   archivedAt: string | null;
 };
+type Invitation = GroupOverview["invitations"][number];
 type Guest = {
   id: string;
   name: string;
@@ -75,13 +78,17 @@ type Expense = {
     owedCents: number;
     shareCount: number;
     coveredBy: string | null;
+    name: string;
+    invited: boolean;
+    counts: boolean;
   }[];
   guests: { guestId: string; name: string; sponsorUserId: string }[];
   itemization: StoredItemization | null;
+  needsResplitFor: string[];
 };
 type Transfer = { fromUser: string; toUser: string; amountCents: number };
 type Balances = {
-  balances: { userId: string; name: string; netCents: number }[];
+  balances: { userId: string; name: string; netCents: number; invited?: boolean }[];
   suggestedTransfers: Transfer[];
 };
 type Settlement = {
@@ -107,9 +114,12 @@ export function GroupView({
   groupId,
   initial,
   initialError,
+  justJoined = false,
 }: {
   groupId: string;
   initial: GroupOverview | null;
+  /** Arrived from an invite link that just added them. */
+  justJoined?: boolean;
   initialError: string | null;
 }) {
   const router = useRouter();
@@ -118,6 +128,7 @@ export function GroupView({
   const [group, setGroup] = useState<Group | null>(initial?.group ?? null);
   const [members, setMembers] = useState<Member[]>(initial?.members ?? []);
   const [guests, setGuests] = useState<Guest[]>(initial?.guests ?? []);
+  const [invitations, setInvitations] = useState<Invitation[]>(initial?.invitations ?? []);
   const [scanEnabled, setScanEnabled] = useState(initial?.scanEnabled ?? false);
   // Off until the server says otherwise, so a page that arrived without data
   // never flashes Stripe controls the deployment doesn't offer.
@@ -166,6 +177,7 @@ export function GroupView({
         setGroup(data.group);
         setMembers(data.members);
         setGuests(data.guests);
+        setInvitations(data.invitations);
         setScanEnabled(data.scanEnabled);
         setFeatures(data.features);
         setExpenses(data.expenses);
@@ -189,9 +201,21 @@ export function GroupView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupId, reloadKey, router]);
 
+  // Invited friends who can be put in an expense before they join.
+  const invitees: FormMember[] = useMemo(
+    () =>
+      invitations
+        .filter((i) => i.splittableUserId)
+        .map((i) => ({ id: i.splittableUserId!, name: `${i.label} (invited)`, invited: true })),
+    [invitations]
+  );
   const nameOf = useCallback(
-    (userId: string) => members.find((m) => m.id === userId)?.name ?? "Unknown",
-    [members]
+    (userId: string) =>
+      members.find((m) => m.id === userId)?.name ??
+      balances?.balances.find((b) => b.userId === userId)?.name ??
+      invitations.find((i) => i.splittableUserId === userId)?.label ??
+      "Unknown",
+    [members, balances, invitations]
   );
 
   if (error && !group) {
@@ -256,8 +280,14 @@ export function GroupView({
               <h1 className="truncate text-[28px] font-semibold leading-tight tracking-tight sm:text-[34px]">
                 {group.name}
               </h1>
+              {!group.archivedAt && group.createdBy !== me.id && (
+                <div className="mt-3 w-fit">
+                  <InviteLinkButton groupId={groupId} groupName={group.name} isOwner={false} />
+                </div>
+              )}
               {group.createdBy === me.id && (
                 <div className="mt-3 flex flex-wrap gap-2">
+                  {!group.archivedAt && <InviteLinkButton groupId={groupId} groupName={group.name} isOwner />}
                   {!group.archivedAt && (
                     <SettleOptionsButton
                       groupId={groupId}
@@ -271,7 +301,12 @@ export function GroupView({
                     groupName={group.name}
                     archived={group.archivedAt !== null}
                     blocker={closeBlocker(balances.balances, settlements, me.id)}
-                    onArchived={reload}
+                    onArchived={() => {
+                      // The server has confirmed it: show the archived view at
+                      // once rather than after the refresh comes back.
+                      setGroup((g) => (g ? { ...g, archivedAt: new Date().toISOString() } : g));
+                      reload();
+                    }}
                     onDeleted={() => router.push(`/?deleted=${encodeURIComponent(group.name)}`)}
                   />
                 </div>
@@ -329,12 +364,16 @@ export function GroupView({
             silently widens the whole page past the viewport on a phone. */}
         <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex min-w-0 flex-col gap-6">
+            {justJoined && <JoinedBanner groupName={group.name} />}
             {group.archivedAt && (
               <ArchivedBanner
                 groupId={groupId}
                 archivedAt={group.archivedAt}
                 isCreator={group.createdBy === me.id}
-                onRestored={reload}
+                onRestored={() => {
+                  setGroup((g) => (g ? { ...g, archivedAt: null } : g));
+                  reload();
+                }}
               />
             )}
             {!group.archivedAt && (
@@ -365,6 +404,7 @@ export function GroupView({
             )}
             {!group.archivedAt && (
             <AddExpenseCard
+              invitees={invitees}
               groupId={groupId}
               members={members}
               guests={guests}
@@ -374,6 +414,7 @@ export function GroupView({
             />
             )}
             <ExpenseList
+              invitees={invitees}
               readOnly={group.archivedAt !== null}
               groupId={groupId}
               expenses={expenses}
@@ -392,9 +433,11 @@ export function GroupView({
             <BalancesCard balances={balances} meId={me.id} />
             <MembersCard
               readOnly={group.archivedAt !== null}
+              groupName={group.name}
               groupId={groupId}
               stripePayments={features.stripePayments}
               members={members}
+              invitations={invitations}
               meId={me.id}
               createdBy={group.createdBy}
               onChanged={reload}
@@ -454,6 +497,11 @@ function BalancesCard({
                     you
                   </span>
                 )}
+                {b.invited && (
+                  <span className="ml-1.5 text-[12px] font-normal text-[var(--text-faint)]">
+                    invited
+                  </span>
+                )}
               </span>
               <span className="shrink-0 text-right">
                 <span
@@ -485,6 +533,7 @@ const SPLIT_LABEL: Record<string, string> = {
 };
 
 function ExpenseList({
+  invitees = [],
   readOnly = false,
   groupId,
   expenses,
@@ -496,6 +545,7 @@ function ExpenseList({
   createdBy,
   onChanged,
 }: {
+  invitees?: FormMember[];
   readOnly?: boolean;
   groupId: string;
   expenses: Expense[];
@@ -507,6 +557,7 @@ function ExpenseList({
   createdBy: string;
   onChanged: () => void;
 }) {
+  const splitMembers: FormMember[] = [...members.map((m) => ({ id: m.id, name: m.name })), ...invitees];
   const [editing, setEditing] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState<Expense | null>(null);
   const [busy, setBusy] = useState(false);
@@ -617,7 +668,7 @@ function ExpenseList({
                   </div>
                   <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--text-muted)]">
                     {expense.shares.map((sh) => {
-                      const who = sh.userId === meId ? "You" : nameOf(sh.userId);
+                      const who = sh.userId === meId ? "You" : sh.name;
                       // Somebody else picked this up. Their row stays so the
                       // expense still shows they were there, owing nothing.
                       if (sh.coveredBy) {
@@ -629,8 +680,9 @@ function ExpenseList({
                         );
                       }
                       return (
-                        <li key={sh.userId} className="tnum">
+                        <li key={sh.userId} className={cx("tnum", !sh.counts && "line-through")}>
                           {who}
+                          {sh.invited && sh.counts && <span className="ml-1 text-[var(--text-faint)]">(invited)</span>}
                           {sh.shareCount > 1 && (
                             <span className="ml-1 font-medium text-[var(--brand)]">
                               &times;{sh.shareCount}
@@ -649,6 +701,16 @@ function ExpenseList({
                       </li>
                     ))}
                   </ul>
+                  {expense.needsResplitFor.length > 0 && (
+                    <p className="mt-2 flex items-start gap-1.5 text-[12px] font-medium text-[var(--warning)]">
+                      <AlertIcon className="mt-px h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {expense.needsResplitFor.join(", ")} didn&apos;t join, so {mine ? "you're" : `${nameOf(expense.paidBy)} is`} covering{" "}
+                        {expense.needsResplitFor.length === 1 ? "their part" : "their parts"} for now.
+                        {canModify ? " Edit to re-split." : ""}
+                      </span>
+                    </p>
+                  )}
                 </li>
               );
             })}
@@ -668,7 +730,7 @@ function ExpenseList({
       >
         {editing && (
           <ExpenseForm
-            members={members}
+            members={splitMembers}
             // Guests this expense used may since have been archived, and an
             // archived guest is no longer in the group's live list. Merging
             // them back in is what lets an old bill still open and save.
@@ -691,7 +753,9 @@ function ExpenseList({
               amountCents: editing.amountCents,
               paidBy: editing.paidBy,
               splitType: editing.splitType as "equal" | "exact" | "percentage",
-              shares: editing.shares,
+              // Anyone who can't be in a split any more (they declined the
+              // invite) drops out, so saving is the re-split.
+              shares: editing.shares.filter((sh) => splitMembers.some((m) => m.id === sh.userId)),
               guests: editing.guests,
               itemization: editing.itemization,
             }}
@@ -800,77 +864,123 @@ function SettlementHistory({
 
 function MembersCard({
   readOnly = false,
+  groupName,
   groupId,
   stripePayments,
   members,
+  invitations,
   meId,
   createdBy,
   onChanged,
   onLeft,
 }: {
   readOnly?: boolean;
+  groupName: string;
   groupId: string;
   stripePayments: boolean;
   members: Member[];
+  invitations: Invitation[];
   meId: string;
   createdBy: string;
   onChanged: () => void;
   onLeft: () => void;
 }) {
-  const [email, setEmail] = useState("");
-  const [fieldError, setFieldError] = useState<string | undefined>();
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [newOwnerId, setNewOwnerId] = useState("");
+  const [newOwnerError, setNewOwnerError] = useState<string | undefined>();
+  const [handingTo, setHandingTo] = useState<Member | null>(null);
+  const [handBusy, setHandBusy] = useState(false);
+  const [handError, setHandError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [inviteNote, setInviteNote] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [busyInvite, setBusyInvite] = useState<string | null>(null);
 
   const isOwner = createdBy === meId;
+  const waiting = invitations.filter((i) => i.state === "invited");
+  const lapsed = invitations.filter((i) => i.state === "didnt_join");
 
-  async function addMember(event: React.FormEvent) {
-    event.preventDefault();
-    setFormError(null);
-    const value = email.trim();
-    if (!value) {
-      setFieldError("Enter an email address.");
-      return;
-    }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) {
-      setFieldError("That doesn't look like a valid email address.");
-      return;
-    }
-    setFieldError(undefined);
-    setSubmitting(true);
+  async function cancelInvite(inv: Invitation) {
+    setBusyInvite(inv.id);
+    setInviteError(null);
     try {
-      await api(`/api/groups/${groupId}/members`, {
-        method: "POST",
-        body: { email: value },
-      });
-      setEmail("");
+      await api(`/api/invitations/${inv.id}`, { method: "DELETE" });
+      setInviteNote(`Canceled the invite for ${inv.label}.`);
       onChanged();
     } catch (e) {
-      setFormError(e instanceof Error ? e.message : "Couldn't add that member.");
+      setInviteError(e instanceof Error ? e.message : "Couldn't cancel that invite.");
     } finally {
-      setSubmitting(false);
+      setBusyInvite(null);
     }
+  }
+
+  async function inviteAgain(inv: Invitation) {
+    setBusyInvite(inv.id);
+    setInviteError(null);
+    try {
+      const result = await api<InviteResult>(`/api/groups/${groupId}/invitations`, {
+        method: "POST",
+        body: { userIds: inv.friendId ? [inv.friendId] : [], emails: inv.email ? [inv.email] : [] },
+      });
+      setInviteNote(describeInviteResult(result));
+      onChanged();
+    } catch (e) {
+      setInviteError(e instanceof Error ? e.message : "Couldn't send that invite.");
+    } finally {
+      setBusyInvite(null);
+    }
+  }
+
+  // Leaving as the owner with others still here means naming who takes over.
+  const leavingAsOwner = removing?.id === meId && isOwner && members.length > 1;
+  const leavingLast = removing?.id === meId && members.length === 1;
+
+  function closeRemove() {
+    setRemoving(null);
+    setRemoveError(null);
+    setNewOwnerId("");
+    setNewOwnerError(undefined);
   }
 
   async function confirmRemove() {
     if (!removing) return;
+    if (leavingAsOwner && !newOwnerId) {
+      setNewOwnerError("Pick who'll own the group.");
+      return;
+    }
     setRemoveBusy(true);
     setRemoveError(null);
     try {
       const res = await api<{ left: boolean }>(
         `/api/groups/${groupId}/members/${removing.id}`,
-        { method: "DELETE" }
+        { method: "DELETE", body: leavingAsOwner ? { newOwnerId } : undefined }
       );
-      setRemoving(null);
+      closeRemove();
       if (res.left) onLeft();
       else onChanged();
     } catch (e) {
       setRemoveError(e instanceof Error ? e.message : "Couldn't remove them.");
     } finally {
       setRemoveBusy(false);
+    }
+  }
+
+  async function confirmHandOver() {
+    if (!handingTo) return;
+    setHandBusy(true);
+    setHandError(null);
+    try {
+      await api(`/api/groups/${groupId}/owner`, { method: "POST", body: { userId: handingTo.id } });
+      setInviteNote(`${handingTo.name} owns ${groupName} now.`);
+      setHandingTo(null);
+      onChanged();
+    } catch (e) {
+      setHandError(e instanceof Error ? e.message : "Couldn't hand it over.");
+    } finally {
+      setHandBusy(false);
     }
   }
 
@@ -884,6 +994,14 @@ function MembersCard({
         defaultOpen={false}
         summary={`${members.length} ${members.length === 1 ? "person" : "people"}`}
       >
+        {!readOnly && (
+          <div className="border-b border-[var(--border)] p-4">
+            <Button size="sm" className="h-11 w-full sm:h-9 sm:w-auto" onClick={() => { setInviteNote(null); setAdding(true); }}>
+              <PlusIcon className="h-4 w-4" />
+              Add people
+            </Button>
+          </div>
+        )}
         <ul className="divide-y divide-[var(--border)]">
           {members.map((m) => {
             const self = m.id === meId;
@@ -924,7 +1042,18 @@ function MembersCard({
                     )}
                   </div>
                 </div>
-                {canRemove && members.length > 1 && (
+                {!readOnly && isOwner && !self && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-10 shrink-0 px-2 text-[12px] sm:h-8"
+                    aria-label={`Make ${m.name} the owner`}
+                    onClick={() => setHandingTo(m)}
+                  >
+                    Make owner
+                  </Button>
+                )}
+                {canRemove && (self || members.length > 1) && (
                   <IconButton
                     label={self ? "Leave this group" : `Remove ${m.name}`}
                     onClick={() => setRemoving(m)}
@@ -938,50 +1067,138 @@ function MembersCard({
           })}
         </ul>
 
-        {!readOnly && (
-        <form onSubmit={addMember} noValidate className="flex flex-col gap-3 border-t border-[var(--border)] p-5">
-          {formError && <Alert>{formError}</Alert>}
-          <Field label="Add a member" error={fieldError} hint="They need a Squared account.">
-            {({ id, describedBy, invalid }) => (
-              <Input
-                id={id}
-                aria-describedby={describedBy}
-                type="email"
-                inputMode="email"
-                placeholder="friend@example.com"
-                value={email}
-                invalid={invalid}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (fieldError) setFieldError(undefined);
-                }}
-              />
-            )}
-          </Field>
-          <Button type="submit" variant="secondary" loading={submitting} className="w-full">
-            <PlusIcon className="h-4 w-4" />
-            Add member
-          </Button>
-        </form>
+        {(waiting.length > 0 || lapsed.length > 0) && (
+          <section aria-label="Invited" className="border-t border-[var(--border)]">
+            <h3 className="eyebrow px-5 pt-3 text-[var(--text-muted)]">Invited</h3>
+            <ul className="divide-y divide-[var(--border)]">
+              {[...waiting, ...lapsed].map((inv) => {
+                const canCancel = !readOnly && inv.state === "invited" && (isOwner || inv.inviterId === meId);
+                return (
+                  <li key={inv.id} className="flex items-center gap-3 px-5 py-3">
+                    <Avatar name={inv.label} className="h-8 w-8 opacity-60" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[14px] font-medium text-[var(--text-muted)]">{inv.label}</p>
+                      <p className="text-[12px] text-[var(--text-faint)]">
+                        {inv.state === "invited" ? `Invited · ${timeAgo(inv.createdAt)}` : "Didn't join"}
+                      </p>
+                    </div>
+                    {canCancel && (
+                      <Button size="sm" variant="ghost" loading={busyInvite === inv.id} onClick={() => cancelInvite(inv)} aria-label={`Cancel the invite for ${inv.label}`}>
+                        Cancel
+                      </Button>
+                    )}
+                    {!readOnly && inv.state === "didnt_join" && (
+                      <Button size="sm" variant="secondary" loading={busyInvite === inv.id} onClick={() => inviteAgain(inv)} aria-label={`Invite ${inv.label} again`}>
+                        Invite again
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+        <div aria-live="polite" className="px-5 empty:hidden">
+          {inviteNote && <p className="pb-3 text-[13px] text-[var(--text-muted)]">{inviteNote}</p>}
+        </div>
+        {inviteError && (
+          <div className="px-5 pb-3">
+            <Alert>{inviteError}</Alert>
+          </div>
         )}
       </CollapsibleCard>
 
-      <ConfirmDialog
-        open={removing !== null}
-        onClose={() => {
-          setRemoving(null);
-          setRemoveError(null);
+      <AddPeopleSheet
+        groupId={groupId}
+        groupName={groupName}
+        open={adding}
+        onClose={() => setAdding(false)}
+        onSent={(r) => {
+          setAdding(false);
+          setInviteNote(describeInviteResult(r));
+          onChanged();
         }}
-        onConfirm={confirmRemove}
-        title={removing?.id === meId ? "Leave this group?" : "Remove this member?"}
+        onShareLink={() => {
+          setAdding(false);
+          setSharing(true);
+        }}
+      />
+      {sharing && <InviteLinkDialog groupId={groupId} groupName={groupName} isOwner={isOwner} onClose={() => setSharing(false)} />}
+
+      {leavingAsOwner ? (
+        <Dialog open onClose={() => !removeBusy && closeRemove()} title="Leave this group?" description="You own it, so pick who takes over first.">
+          <div className="flex flex-col gap-4 p-5">
+            <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
+              {"You'll lose access to this group's expenses and balances. You can only leave once you're settled up."}
+            </p>
+            {removeError && <Alert>{removeError}</Alert>}
+            <Field label="New owner" error={newOwnerError} hint="They'll be able to rename the group, change how it settles up, manage the invite link and remove people." required>
+              {({ id, describedBy, invalid }) => (
+                <Select
+                  id={id}
+                  aria-describedby={describedBy}
+                  aria-invalid={invalid || undefined}
+                  value={newOwnerId}
+                  onChange={(e) => {
+                    setNewOwnerId(e.target.value);
+                    setNewOwnerError(undefined);
+                  }}
+                >
+                  <option value="">Choose someone</option>
+                  {members
+                    .filter((m) => m.id !== meId)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                </Select>
+              )}
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" className="h-11 sm:h-9" onClick={closeRemove} disabled={removeBusy}>
+                Cancel
+              </Button>
+              <Button variant="danger" size="sm" className="h-11 sm:h-9" onClick={confirmRemove} loading={removeBusy}>
+                Hand over and leave
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      ) : (
+        <ConfirmDialog
+          open={removing !== null}
+          onClose={closeRemove}
+          onConfirm={confirmRemove}
+          title={removing?.id === meId ? "Leave this group?" : "Remove this member?"}
+          body={
+            leavingLast
+              ? "You're the last one here, so leaving archives the group. Its expenses are kept, but nobody will see it any more."
+              : removing?.id === meId
+                ? "You'll lose access to this group's expenses and balances. You can only leave once you're settled up."
+                : `${removing?.name} will be removed from the group. This is only possible once they're settled up.`
+          }
+          confirmLabel={leavingLast ? "Leave and archive" : removing?.id === meId ? "Leave group" : "Remove member"}
+          loading={removeBusy}
+          error={removeError}
+        />
+      )}
+      <ConfirmDialog
+        open={handingTo !== null}
+        onClose={() => {
+          setHandingTo(null);
+          setHandError(null);
+        }}
+        onConfirm={confirmHandOver}
+        title={handingTo ? `Make ${handingTo.name} the owner?` : ""}
         body={
-          removing?.id === meId
-            ? "You'll lose access to this group's expenses and balances. You can only leave once you're settled up."
-            : `${removing?.name} will be removed from the group. This is only possible once they're settled up.`
+          handingTo
+            ? `${handingTo.name.split(" ")[0]} will be able to rename the group, change how it settles up, manage the invite link, remove people, and archive or delete it. You'll be a regular member.`
+            : ""
         }
-        confirmLabel={removing?.id === meId ? "Leave group" : "Remove member"}
-        loading={removeBusy}
-        error={removeError}
+        confirmLabel="Make owner"
+        loading={handBusy}
+        error={handError}
       />
     </>
   );
@@ -1170,6 +1387,7 @@ function GuestsCard({
 }
 
 function AddExpenseCard({
+  invitees = [],
   groupId,
   members,
   guests,
@@ -1177,6 +1395,7 @@ function AddExpenseCard({
   onChanged,
   onScanReceipt,
 }: {
+  invitees?: FormMember[];
   groupId: string;
   members: Member[];
   guests: Guest[];
@@ -1184,6 +1403,7 @@ function AddExpenseCard({
   onChanged: () => void;
   onScanReceipt?: (photo: Blob) => Promise<ScannedReceipt>;
 }) {
+  const splitMembers: FormMember[] = [...members.map((m) => ({ id: m.id, name: m.name })), ...invitees];
   const [saved, setSaved] = useState<string | null>(null);
 
   return (
@@ -1196,7 +1416,7 @@ function AddExpenseCard({
         </div>
       )}
       <ExpenseForm
-        members={members}
+        members={splitMembers}
         guests={guests}
         meId={meId}
         onScanReceipt={onScanReceipt}
@@ -1274,7 +1494,7 @@ function AddHandlesBanner({ groupId, groupName, show }: { groupId: string; group
   );
 }
 
-/** The creator's control for how the group settles up. */
+/** The owner's control for how the group settles up. */
 function SettleOptionsButton({
   groupId,
   current,
@@ -1526,5 +1746,21 @@ function ArchivedBanner({
         </div>
       )}
     </section>
+  );
+}
+
+/** Once, right after joining by link; the ?joined=1 that triggered it is removed from the address bar. */
+function JoinedBanner({ groupName }: { groupName: string }) {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("joined")) {
+      url.searchParams.delete("joined");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  }, []);
+  return (
+    <p role="status" className="rounded-xl border border-[var(--positive)]/25 bg-[var(--positive-subtle)] px-4 py-3 text-[14px] font-medium text-[var(--positive)]">
+      You joined {groupName}.
+    </p>
   );
 }

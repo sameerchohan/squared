@@ -27,6 +27,9 @@ import { effectiveOptions } from "@/lib/settlement-modes";
 import { ApiError } from "./errors";
 import { isScanConfigured } from "./receipt-scan";
 import { appEnv, stripePaymentsEnabled } from "./features";
+import { shareCountsFilter } from "./share-counting";
+import { receivedFriendRequests } from "./friend-requests";
+import { loadGroupInvitations, myInvitations } from "./invitations";
 
 /** What a value looks like after a trip through JSON: dates become strings. */
 export type Jsonified<T> = T extends Date
@@ -70,6 +73,7 @@ export async function loadMe(userId: string) {
       email: users.email,
       name: users.name,
       stripeOnboardingStatus: users.stripeOnboardingStatus,
+      emailVerified: sql<boolean>`(${users.emailVerifiedAt} IS NOT NULL)`,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -78,7 +82,9 @@ export async function loadMe(userId: string) {
     // Valid token for a user that no longer exists.
     throw new ApiError(401, "Not signed in");
   }
-  return user;
+  // For the Friends badge: friend requests and group invites waiting on them.
+  const waiting = (await receivedFriendRequests(userId)).length + (await myInvitations(userId)).length;
+  return { ...user, waiting };
 }
 
 export async function loadGroupsForUser(userId: string) {
@@ -120,7 +126,7 @@ export async function loadGroupsForUser(userId: string) {
       })
       .from(expenseShares)
       .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
-      .where(inArray(expenses.groupId, groupIds)),
+      .where(and(inArray(expenses.groupId, groupIds), shareCountsFilter())),
     db
       .select({
         groupId: settlements.groupId,
@@ -252,9 +258,15 @@ export async function loadExpenses(groupId: string) {
         owedCents: expenseShares.owedCents,
         shareCount: expenseShares.shareCount,
         coveredBy: expenseShares.coveredBy,
+        // Someone invited but not (or no longer) in the group isn't in the
+        // member list, so their name travels with the share.
+        name: users.name,
+        invited: sql<boolean>`(${expenseShares.invitationId} IS NOT NULL)`,
+        counts: sql<boolean>`${shareCountsFilter()}`,
       })
       .from(expenseShares)
       .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
+      .innerJoin(users, eq(users.id, expenseShares.userId))
       .where(eq(expenses.groupId, groupId))
       // Who owes what is listed in the order the split was written, which is
       // the order the form lists people in. Without this, the order depends
@@ -283,6 +295,9 @@ export async function loadExpenses(groupId: string) {
       owedCents: number;
       shareCount: number;
       coveredBy: string | null;
+      name: string;
+      invited: boolean;
+      counts: boolean;
     }[]
   >();
   for (const share of shareRows) {
@@ -292,6 +307,9 @@ export async function loadExpenses(groupId: string) {
       owedCents: share.owedCents,
       shareCount: share.shareCount,
       coveredBy: share.coveredBy,
+      name: share.name,
+      invited: share.invited,
+      counts: share.counts,
     });
     sharesByExpense.set(share.expenseId, list);
   }
@@ -311,11 +329,17 @@ export async function loadExpenses(groupId: string) {
   }
 
   return asJson(
-    expenseRows.map((e) => ({
-      ...e,
-      shares: sharesByExpense.get(e.id) ?? [],
-      guests: guestsByExpense.get(e.id) ?? [],
-    }))
+    expenseRows.map((e) => {
+      const shares = sharesByExpense.get(e.id) ?? [];
+      return {
+        ...e,
+        shares,
+        guests: guestsByExpense.get(e.id) ?? [],
+        // People in this expense who were invited and won't be joining: their
+        // part is on the payer until someone re-splits it.
+        needsResplitFor: shares.filter((x) => !x.counts && x.owedCents > 0).map((x) => x.name),
+      };
+    })
   );
 }
 
@@ -329,7 +353,7 @@ export async function loadBalances(groupId: string) {
       })
       .from(expenseShares)
       .innerJoin(expenses, eq(expenses.id, expenseShares.expenseId))
-      .where(eq(expenses.groupId, groupId)),
+      .where(and(eq(expenses.groupId, groupId), shareCountsFilter())),
     // Pending and processing settlements count too: money already on its way
     // must not be requested twice. Only failed ones put the debt back.
     db
@@ -360,12 +384,20 @@ export async function loadBalances(groupId: string) {
     settlementRows
   );
 
+  // Someone invited and included in a split owes their part before they've
+  // joined; they're listed too, marked invited, so the totals add up on
+  // screen. They can't settle until they join.
+  const memberIds = new Set(members.map((m) => m.id));
+  const outsiders = [...net.keys()].filter((id) => !memberIds.has(id) && (net.get(id) ?? 0) !== 0);
+  const outsiderNames = outsiders.length
+    ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, outsiders))
+    : [];
+
   return {
-    balances: members.map((m) => ({
-      userId: m.id,
-      name: m.name,
-      netCents: net.get(m.id) ?? 0,
-    })),
+    balances: [
+      ...members.map((m) => ({ userId: m.id, name: m.name, netCents: net.get(m.id) ?? 0, invited: false })),
+      ...outsiderNames.map((o) => ({ userId: o.id, name: o.name, netCents: net.get(o.id) ?? 0, invited: true })),
+    ],
     suggestedTransfers: simplifyDebts(net),
   };
 }
@@ -419,17 +451,19 @@ export async function loadGroupOverview(userId: string, groupId: string) {
     expenses: expenseList,
     balances,
     settlements: settlementList,
+    invitations: await loadGroupInvitations(groupId),
   };
 }
 
 export type GroupOverview = Awaited<ReturnType<typeof loadGroupOverview>>;
 
 export async function loadDashboard(userId: string) {
-  const [user, groupList] = await Promise.all([
+  const [user, groupList, invitations] = await Promise.all([
     loadMe(userId),
     loadGroupsForUser(userId),
+    myInvitations(userId),
   ]);
-  return { user, groups: groupList, features: loadFeatures() };
+  return { user, groups: groupList, invitations, features: loadFeatures() };
 }
 
 export type Dashboard = Awaited<ReturnType<typeof loadDashboard>>;

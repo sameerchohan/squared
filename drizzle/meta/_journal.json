@@ -64,6 +64,34 @@
       "when": 1797183617946,
       "tag": "0008_archive_delete_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797633836243,
+      "tag": "0009_email_verification",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797635878780,
+      "tag": "0010_friends_and_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797636681882,
+      "tag": "0011_invite_link_ciphertext",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798141066607,
+      "tag": "0012_friend_requests",
+      "breakpoints": true
     }
   ]
 }

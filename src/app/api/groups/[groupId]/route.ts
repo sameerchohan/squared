@@ -34,7 +34,7 @@ export const PATCH = apiHandler(
       .limit(1);
     if (!group) throw new ApiError(404, "Group not found");
     if (group.createdBy !== userId) {
-      throw new ApiError(403, "Only the group's creator can rename it.");
+      throw new ApiError(403, "Only the group's owner can rename it.");
     }
 
     const { name } = renameSchema.parse(await req.json());

@@ -35,11 +35,11 @@ export async function requireGroupMember(
 /**
  * For routes that change a group. An archived group is kept for reference
  * and is read-only, so anything that would add, edit, pay or remove is
- * refused until its creator restores it.
+ * refused until its owner restores it.
  */
 export async function requireWritableGroupMember(userId: string, groupId: string): Promise<void> {
   const { archived } = await requireGroupMember(userId, groupId);
   if (archived) {
-    throw new ApiError(409, "This group is archived, so it's read-only. Its creator can restore it to make changes.");
+    throw new ApiError(409, "This group is archived, so it's read-only. Its owner can restore it to make changes.");
   }
 }

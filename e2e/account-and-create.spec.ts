@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { api, expectFullyVisible, expectNoSideways, person } from "./helpers";
+import { api, expectFullyVisible, expectNoSideways, joinViaLink, person } from "./helpers";
 
 test("create a group: Payment app by default, swapping explained, never zero options", async ({ browser }) => {
   const me = await person(browser, "Casey");
@@ -66,7 +66,7 @@ test("the account page cleans what people type, explains what it can't, and test
   await save.scrollIntoViewIfNeeded();
   await expectFullyVisible(page, save);
   await save.click();
-  await expect(page.getByRole("status")).toContainText("Saved.");
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
 
   // Shown back cleaned, and stored that way.
   await expect(page.getByRole("textbox", { name: "Venmo username", exact: true })).toHaveValue("Dana-Pays");
@@ -95,7 +95,7 @@ test("the dashboard says how many payments are waiting for you", async ({ browse
   const blair = await person(browser, "Blair");
   await api(alex, "/api/me/payment-handles", { venmoUsername: "alex-venmo" }, "PATCH");
   const { group } = await api(alex, "/api/groups", { name: "Badge trip" });
-  await api(alex, `/api/groups/${group.id}/members`, { email: blair.email });
+  await joinViaLink(alex, group.id, [blair]);
   await api(alex, `/api/groups/${group.id}/expenses`, {
     description: "Tickets",
     amountCents: 4000,
