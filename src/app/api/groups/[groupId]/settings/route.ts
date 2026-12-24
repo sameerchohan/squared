@@ -28,7 +28,7 @@ export const PATCH = apiHandler(
 
     const group = await loadGroupSettings(db, groupId);
     if (group.createdBy !== userId) {
-      throw new ApiError(403, "Only the group's creator can change how the group settles up.");
+      throw new ApiError(403, "Only the group's owner can change how the group settles up.");
     }
 
     const { settlementOptions } = settingsSchema.parse(await req.json());

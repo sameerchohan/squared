@@ -126,7 +126,7 @@ describe("changing a group's options", () => {
     const res = await patch(member.id, group.id, { settlementOptions: ["payment_app"] });
     expect(res).toMatchObject({
       status: 403,
-      body: { error: "Only the group's creator can change how the group settles up." },
+      body: { error: "Only the group's owner can change how the group settles up." },
     });
     expect(await stored(group.id)).toEqual({ manualMode: "trust", achEnabled: false });
   });

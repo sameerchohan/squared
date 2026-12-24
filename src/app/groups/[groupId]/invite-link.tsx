@@ -13,7 +13,7 @@ const fmt = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
 /**
  * The group's shareable link: copy it, share it with the phone's share sheet,
  * or show a QR code for people standing next to you. Anyone who opens it
- * while signed in joins; the creator decides how long it lasts and how many
+ * while signed in joins; the owner decides how long it lasts and how many
  * people can use it, and can reset it.
  */
 export function InviteLinkButton({ groupId, groupName, isOwner }: { groupId: string; groupName: string; isOwner: boolean }) {
@@ -152,7 +152,7 @@ export function InviteLinkDialog({ groupId, groupName, isOwner, onClose }: { gro
             )}
           </>
         )}
-        {link && !link.url && <Alert tone="warning">This link can&apos;t be shown any more. {isOwner ? "Reset it to get a new one." : "Ask the group's creator to reset it."}</Alert>}
+        {link && !link.url && <Alert tone="warning">This link can&apos;t be shown any more. {isOwner ? "Reset it to get a new one." : "Ask the group's owner to reset it."}</Alert>}
         {isOwner && link && (
           <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
             <p className="text-[13px] font-medium">Link settings</p>

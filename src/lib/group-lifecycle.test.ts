@@ -14,7 +14,7 @@ describe("canCloseGroup", () => {
     expect(canCloseGroup({ ...base, actorId: "b", inFlight: 2, net: new Map([["b", -100]]) })).toEqual({
       ok: false,
       status: 403,
-      reason: "Only the group's creator can archive or delete it.",
+      reason: "Only the group's owner can archive or delete it.",
     });
   });
 

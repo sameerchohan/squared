@@ -58,7 +58,7 @@ describe("archiving", () => {
     const { blair, group } = await settled();
     expect(await archive(blair.id, group.id)).toMatchObject({
       status: 403,
-      body: { error: "Only the group's creator can archive or delete it." },
+      body: { error: "Only the group's owner can archive or delete it." },
     });
     const outsider = await makeUser();
     expect((await archive(outsider.id, group.id)).status).toBe(404);
@@ -138,7 +138,7 @@ describe("an archived group is read-only", () => {
     for (const [name, attempt] of Object.entries(attempts)) {
       const res = await attempt;
       expect(res.status, name).toBe(409);
-      expect(res.body.error, name).toBe("This group is archived, so it's read-only. Its creator can restore it to make changes.");
+      expect(res.body.error, name).toBe("This group is archived, so it's read-only. Its owner can restore it to make changes.");
     }
   });
 

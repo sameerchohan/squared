@@ -9,7 +9,7 @@ import { enforceRateLimit } from "@/server/rate-limit";
 
 async function requireOwner(userId: string, groupId: string) {
   const group = await loadGroupSettings(db, groupId);
-  if (group.createdBy !== userId) throw new ApiError(403, "Only the group's creator can change its invite link.");
+  if (group.createdBy !== userId) throw new ApiError(403, "Only the group's owner can change its invite link.");
 }
 
 /** Any member: the group's current shareable link, made if there isn't a usable one. */
