@@ -85,7 +85,7 @@ export async function sendInvitations(inviterId: string, groupId: string, input:
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${groupId}))`);
     const [group] = await tx.select({ archivedAt: groups.archivedAt }).from(groups).where(and(eq(groups.id, groupId), isNull(groups.deletedAt))).limit(1);
     if (!group) throw new ApiError(404, "Group not found");
-    if (group.archivedAt) throw new ApiError(409, "This group is archived, so it's read-only. Its creator can restore it to make changes.");
+    if (group.archivedAt) throw new ApiError(409, "This group is archived, so it's read-only. Its owner can restore it to make changes.");
 
     const memberEmails = new Set(
       (await tx.select({ email: users.email }).from(groupMembers).innerJoin(users, eq(users.id, groupMembers.userId)).where(eq(groupMembers.groupId, groupId))).map((r) => r.email)
@@ -259,7 +259,7 @@ export async function declineInvitation(userId: string, invitationId: string) {
   if (updated.length === 0) throw new ApiError(409, "This invite has already been answered.");
 }
 
-/** Cancel: the group's creator or whoever sent it. Anyone else gets the same not-found. */
+/** Cancel: the group's owner or whoever sent it. Anyone else gets the same not-found. */
 export async function cancelInvitation(userId: string, invitationId: string) {
   const [inv] = await db
     .select({ id: groupInvitations.id, inviterId: groupInvitations.inviterId, status: groupInvitations.status, createdBy: groups.createdBy, groupId: groups.id })

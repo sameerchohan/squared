@@ -8,7 +8,7 @@ import { groupNetBalances } from "./group-integrity";
 export type LifecycleAction = "archive" | "restore" | "delete";
 
 /**
- * Archives, restores or deletes a group, for its creator.
+ * Archives, restores or deletes a group, for its owner.
  *
  * Archive and delete run under the same per-group advisory lock as starting
  * a payment, so no payment can begin between the check that everyone is
@@ -26,7 +26,7 @@ export async function changeGroupLifecycle(userId: string, groupId: string, acti
     if (!group) throw new ApiError(404, "Group not found");
 
     if (action === "restore") {
-      if (group.createdBy !== userId) throw new ApiError(403, "Only the group's creator can restore it.");
+      if (group.createdBy !== userId) throw new ApiError(403, "Only the group's owner can restore it.");
       await tx.update(groups).set({ archivedAt: null }).where(eq(groups.id, groupId));
       return;
     }

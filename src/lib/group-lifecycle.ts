@@ -4,7 +4,7 @@ export type CloseCheck = { ok: true } | { ok: false; status: 403 | 409; reason: 
 
 /**
  * Whether a group can be archived or deleted. Both take it out of everyone's
- * active list, so both are the creator's call, and both wait until nobody
+ * active list, so both are the owner's call, and both wait until nobody
  * owes anything and no payment is still in flight: closing a group must
  * never be a way to make a debt disappear from view.
  */
@@ -16,7 +16,7 @@ export function canCloseGroup(input: {
   nameOf: (id: string) => string;
 }): CloseCheck {
   if (input.actorId !== input.createdBy) {
-    return { ok: false, status: 403, reason: "Only the group's creator can archive or delete it." };
+    return { ok: false, status: 403, reason: "Only the group's owner can archive or delete it." };
   }
   if (input.inFlight > 0) {
     return {

@@ -888,6 +888,11 @@ function MembersCard({
   const [removing, setRemoving] = useState<Member | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [newOwnerId, setNewOwnerId] = useState("");
+  const [newOwnerError, setNewOwnerError] = useState<string | undefined>();
+  const [handingTo, setHandingTo] = useState<Member | null>(null);
+  const [handBusy, setHandBusy] = useState(false);
+  const [handError, setHandError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [inviteNote, setInviteNote] = useState<string | null>(null);
@@ -929,22 +934,53 @@ function MembersCard({
     }
   }
 
+  // Leaving as the owner with others still here means naming who takes over.
+  const leavingAsOwner = removing?.id === meId && isOwner && members.length > 1;
+  const leavingLast = removing?.id === meId && members.length === 1;
+
+  function closeRemove() {
+    setRemoving(null);
+    setRemoveError(null);
+    setNewOwnerId("");
+    setNewOwnerError(undefined);
+  }
+
   async function confirmRemove() {
     if (!removing) return;
+    if (leavingAsOwner && !newOwnerId) {
+      setNewOwnerError("Pick who'll own the group.");
+      return;
+    }
     setRemoveBusy(true);
     setRemoveError(null);
     try {
       const res = await api<{ left: boolean }>(
         `/api/groups/${groupId}/members/${removing.id}`,
-        { method: "DELETE" }
+        { method: "DELETE", body: leavingAsOwner ? { newOwnerId } : undefined }
       );
-      setRemoving(null);
+      closeRemove();
       if (res.left) onLeft();
       else onChanged();
     } catch (e) {
       setRemoveError(e instanceof Error ? e.message : "Couldn't remove them.");
     } finally {
       setRemoveBusy(false);
+    }
+  }
+
+  async function confirmHandOver() {
+    if (!handingTo) return;
+    setHandBusy(true);
+    setHandError(null);
+    try {
+      await api(`/api/groups/${groupId}/owner`, { method: "POST", body: { userId: handingTo.id } });
+      setInviteNote(`${handingTo.name} owns ${groupName} now.`);
+      setHandingTo(null);
+      onChanged();
+    } catch (e) {
+      setHandError(e instanceof Error ? e.message : "Couldn't hand it over.");
+    } finally {
+      setHandBusy(false);
     }
   }
 
@@ -1006,7 +1042,18 @@ function MembersCard({
                     )}
                   </div>
                 </div>
-                {canRemove && members.length > 1 && (
+                {!readOnly && isOwner && !self && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-10 shrink-0 px-2 text-[12px] sm:h-8"
+                    aria-label={`Make ${m.name} the owner`}
+                    onClick={() => setHandingTo(m)}
+                  >
+                    Make owner
+                  </Button>
+                )}
+                {canRemove && (self || members.length > 1) && (
                   <IconButton
                     label={self ? "Leave this group" : `Remove ${m.name}`}
                     onClick={() => setRemoving(m)}
@@ -1078,22 +1125,80 @@ function MembersCard({
       />
       {sharing && <InviteLinkDialog groupId={groupId} groupName={groupName} isOwner={isOwner} onClose={() => setSharing(false)} />}
 
+      {leavingAsOwner ? (
+        <Dialog open onClose={() => !removeBusy && closeRemove()} title="Leave this group?" description="You own it, so pick who takes over first.">
+          <div className="flex flex-col gap-4 p-5">
+            <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
+              {"You'll lose access to this group's expenses and balances. You can only leave once you're settled up."}
+            </p>
+            {removeError && <Alert>{removeError}</Alert>}
+            <Field label="New owner" error={newOwnerError} hint="They'll be able to rename the group, change how it settles up, manage the invite link and remove people." required>
+              {({ id, describedBy, invalid }) => (
+                <Select
+                  id={id}
+                  aria-describedby={describedBy}
+                  aria-invalid={invalid || undefined}
+                  value={newOwnerId}
+                  onChange={(e) => {
+                    setNewOwnerId(e.target.value);
+                    setNewOwnerError(undefined);
+                  }}
+                >
+                  <option value="">Choose someone</option>
+                  {members
+                    .filter((m) => m.id !== meId)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                </Select>
+              )}
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" className="h-11 sm:h-9" onClick={closeRemove} disabled={removeBusy}>
+                Cancel
+              </Button>
+              <Button variant="danger" size="sm" className="h-11 sm:h-9" onClick={confirmRemove} loading={removeBusy}>
+                Hand over and leave
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      ) : (
+        <ConfirmDialog
+          open={removing !== null}
+          onClose={closeRemove}
+          onConfirm={confirmRemove}
+          title={removing?.id === meId ? "Leave this group?" : "Remove this member?"}
+          body={
+            leavingLast
+              ? "You're the last one here, so leaving archives the group. Its expenses are kept, but nobody will see it any more."
+              : removing?.id === meId
+                ? "You'll lose access to this group's expenses and balances. You can only leave once you're settled up."
+                : `${removing?.name} will be removed from the group. This is only possible once they're settled up.`
+          }
+          confirmLabel={leavingLast ? "Leave and archive" : removing?.id === meId ? "Leave group" : "Remove member"}
+          loading={removeBusy}
+          error={removeError}
+        />
+      )}
       <ConfirmDialog
-        open={removing !== null}
+        open={handingTo !== null}
         onClose={() => {
-          setRemoving(null);
-          setRemoveError(null);
+          setHandingTo(null);
+          setHandError(null);
         }}
-        onConfirm={confirmRemove}
-        title={removing?.id === meId ? "Leave this group?" : "Remove this member?"}
+        onConfirm={confirmHandOver}
+        title={handingTo ? `Make ${handingTo.name} the owner?` : ""}
         body={
-          removing?.id === meId
-            ? "You'll lose access to this group's expenses and balances. You can only leave once you're settled up."
-            : `${removing?.name} will be removed from the group. This is only possible once they're settled up.`
+          handingTo
+            ? `${handingTo.name.split(" ")[0]} will be able to rename the group, change how it settles up, manage the invite link, remove people, and archive or delete it. You'll be a regular member.`
+            : ""
         }
-        confirmLabel={removing?.id === meId ? "Leave group" : "Remove member"}
-        loading={removeBusy}
-        error={removeError}
+        confirmLabel="Make owner"
+        loading={handBusy}
+        error={handError}
       />
     </>
   );
@@ -1389,7 +1494,7 @@ function AddHandlesBanner({ groupId, groupName, show }: { groupId: string; group
   );
 }
 
-/** The creator's control for how the group settles up. */
+/** The owner's control for how the group settles up. */
 function SettleOptionsButton({
   groupId,
   current,

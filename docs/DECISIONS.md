@@ -87,6 +87,11 @@ Removing a friend leaves shared groups and balances alone and tells no one; bein
 
 The header's Friends link carries a count of friend requests and group invites waiting, in its accessible name ("Friends, 2 waiting") as well as the badge. There is no resend: nothing is emailed, so a resend would show the same thing in the same place.
 
+### A group always has an owner, and ownership can move
+The owner (stored as `groups.created_by`, which now means "owner" rather than "who made it") renames the group, changes how it settles up, manages the invite link, removes members, and archives or deletes it. They can hand that to any current member. The owner can't leave a group with other people still in it without naming one of them to take over; the handover and the leaving happen in one transaction, under the same per-group lock as payments, so there's no moment with no owner. The last member can always leave once settled: the group is archived as they go, keeping its expenses attached to a group that still exists, and it no longer shows for anyone.
+
+The existing leave rules still apply first: settled up, no payment waiting for confirmation, and (except for the last member) no expenses paid. User-facing messages say "owner" instead of "creator", since the two can now differ.
+
 ### Browser tests run on a phone and a desktop, in both themes
 Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
 
