@@ -74,6 +74,19 @@ Only a friend invited by name can be put in an expense before joining, never as 
 
 Declining from the dashboard hides the invite at once and sends the decline five seconds later, so Undo needs no server round trip and no "undecline" state. Leaving the page inside those five seconds sends it on the way out.
 
+### Friends: requests by email, silent declines and blocks, and a list only you see
+The Friends page lists the signed-in person's friends (anyone they share a group with, and anyone who accepted their request), what's waiting on them, and what they've sent. Every query is scoped to the session's own id, and ids in a URL that aren't theirs to act on get the same 404 as ids that don't exist.
+
+A friend request is addressed to an email, in its own `friend_requests` table, not a pending row in `friendships`. That keeps a request to an address with an account indistinguishable from one without: the same `202 {ok:true}`, the same row in the sender's Sent list (shown by the address they typed, never by a name), and the same count toward the limits (20 an hour, 100 a day, counted from the database). It's shown only to someone who has verified that address, so an account registered with someone else's email can't see or accept it.
+
+Silence is the rule. A decline reads "Sent" to the sender until the request lapses after 30 days, and asking again gets the same answer as a request still waiting. A request to someone who has blocked the sender is stored as `suppressed`, counted, and never shown. Two people who ask for each other become friends at once, but only if the sender has verified the address the other person asked for.
+
+Removing a friend leaves shared groups and balances alone and tells no one; being in a new group together later makes them friends again, since they chose that group. Hiding keeps a friend out of Recent and the past-group defaults, privately. Blocking ends the friendship, withdraws the blocker's open requests and invites to that person, and quietly hides that person's requests and invites from the blocker (to them they still read as sent). Shared groups stay, because money in them still has to settle. Block can only be aimed at someone the blocker already knows of (a friend, a groupmate, or someone whose request is waiting), so the endpoint can't be used on arbitrary ids.
+
+"Who can invite me" (anyone with my email, or only friends) is on the account page and saved the moment it's picked. Removing a friend, declining a request and canceling something sent each disappear at once and are sent five seconds later, with Undo, the same pattern as declining a group invite.
+
+The header's Friends link carries a count of friend requests and group invites waiting, in its accessible name ("Friends, 2 waiting") as well as the badge. There is no resend: nothing is emailed, so a resend would show the same thing in the same place.
+
 ### Browser tests run on a phone and a desktop, in both themes
 Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
 

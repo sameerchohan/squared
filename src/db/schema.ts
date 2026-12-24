@@ -638,3 +638,32 @@ export const groupInviteLinks = pgTable(
     check("group_invite_links_hash_check", sql`${t.codeHash} ~ '^[0-9a-f]{64}$'`),
   ]
 );
+
+// A friend request, made by typing someone's email. Like a typed group
+// invite, it's addressed to the email rather than an account, so asking
+// for an address with no account looks and counts exactly like asking for
+// one with an account. It shows only to whoever has verified that address.
+// The sender is never told about a decline: their request reads "Sent"
+// until it lapses. Suppressed requests (the recipient has blocked the
+// sender) are stored and counted, but never shown.
+export const friendRequests = pgTable(
+  "friend_requests",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    requesterId: uuid("requester_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    // Trimmed and lowercased.
+    email: text("email").notNull(),
+    status: text("status").notNull().default("pending"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    respondedAt: timestamp("responded_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("friend_requests_status_check", sql`${t.status} IN ('pending', 'accepted', 'declined', 'canceled', 'suppressed')`),
+    check("friend_requests_email_check", sql`${t.email} = lower(btrim(${t.email})) AND position('@' in ${t.email}) > 1`),
+    check("friend_requests_responded_check", sql`(${t.status} IN ('pending', 'suppressed')) = (${t.respondedAt} IS NULL)`),
+    uniqueIndex("friend_requests_one_open_idx").on(t.requesterId, t.email).where(sql`${t.status} IN ('pending', 'suppressed')`),
+    index("friend_requests_email_idx").on(t.email).where(sql`${t.status} = 'pending'`),
+    index("friend_requests_requester_created_idx").on(t.requesterId, t.createdAt),
+  ]
+);

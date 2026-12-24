@@ -36,6 +36,7 @@ export function AddPeopleSheet({
   onSent,
   onShareLink,
   dismissLabel = "Cancel",
+  preselect = [],
 }: {
   groupId: string;
   groupName: string;
@@ -44,6 +45,8 @@ export function AddPeopleSheet({
   onSent: (result: InviteResult) => void;
   onShareLink?: () => void;
   dismissLabel?: string;
+  /** Friend ids to start with ticked ("Start a group with…"). Anyone not a friend is ignored. */
+  preselect?: string[];
 }) {
   const [data, setData] = useState<Suggestions | null>(null);
   const [query, setQuery] = useState("");
@@ -58,11 +61,18 @@ export function AddPeopleSheet({
     if (!open) return;
     let cancelled = false;
     api<Suggestions>(`/api/friends/suggestions?groupId=${groupId}`)
-      .then((d) => !cancelled && setData(d))
+      .then((d) => {
+        if (cancelled) return;
+        setData(d);
+        const start = d.all.filter((f) => preselect.includes(f.id) && !f.status);
+        if (start.length) setPicks((prev) => [...prev, ...start.filter((f) => !prev.some((x) => x.key === f.id)).map((f) => ({ key: f.id, label: f.name, kind: "user" as const, id: f.id }))]);
+      })
       .catch((e) => !cancelled && setError(e instanceof Error ? e.message : "Couldn't load your friends."));
     return () => {
       cancelled = true;
     };
+    // preselect is read once, when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, groupId]);
 
   const picked = (key: string) => picks.some((p) => p.key === key);

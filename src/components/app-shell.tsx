@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { cx } from "./ui";
-import { LogOutIcon, SpinnerIcon, SquaredMark, UserIcon } from "./icons";
+import { LogOutIcon, SpinnerIcon, SquaredMark, UsersIcon } from "./icons";
 import { ThemeToggle } from "./theme-toggle";
 import { api } from "@/lib/client";
 import type { Features } from "@/server/group-data";
@@ -19,7 +19,8 @@ export function AppShell({
   hero,
   children,
 }: {
-  user: { name: string; email: string };
+  /** `waiting`: friend requests and group invites waiting on them, for the Friends badge. */
+  user: { name: string; email: string; waiting?: number };
   features: Features;
   hero: React.ReactNode;
   children: React.ReactNode;
@@ -72,6 +73,7 @@ export function AppShell({
             </Link>
 
             <div className="flex items-center gap-2 sm:gap-3">
+              <FriendsLink waiting={user.waiting ?? 0} />
               <ThemeToggle />
               <Link
                 href="/account"
@@ -91,7 +93,6 @@ export function AppShell({
                     {user.email}
                   </span>
                 </span>
-                <UserIcon className="h-4 w-4 text-[var(--on-masthead-muted)] sm:hidden" />
               </Link>
 
               <button
@@ -134,6 +135,35 @@ export function AppShell({
         </div>
       </footer>
     </div>
+  );
+}
+
+/* "Friends", with a count of what's waiting on them: friend requests and
+   group invites. The count is in the link's name too, so a screen reader
+   hears it, and it's text, not just a coloured dot. */
+function FriendsLink({ waiting }: { waiting: number }) {
+  const label = waiting > 0 ? `Friends, ${waiting} waiting` : "Friends";
+  return (
+    <Link
+      href="/friends"
+      aria-label={label}
+      className={cx(
+        "relative inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium sm:px-3",
+        "text-[var(--on-masthead-muted)] ring-1 ring-white/15 transition-colors duration-150",
+        "hover:bg-white/10 hover:text-[var(--on-masthead)]"
+      )}
+    >
+      <UsersIcon className="h-4 w-4" />
+      <span className="hidden sm:inline">Friends</span>
+      {waiting > 0 && (
+        <span
+          aria-hidden="true"
+          className="absolute -right-1.5 -top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#ffab94] px-1 text-[11px] font-semibold leading-none text-[#3a1a10]"
+        >
+          {waiting > 9 ? "9+" : waiting}
+        </span>
+      )}
+    </Link>
   );
 }
 

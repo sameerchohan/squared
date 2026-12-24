@@ -11,7 +11,7 @@ async function blockedIds(userId: string): Promise<Set<string>> {
   return new Set(rows.map((r) => (r.a === userId ? r.b : r.a)));
 }
 
-export type Friend = { id: string; name: string; email: string; lastInteractionAt: string; hidden: boolean };
+export type Friend = { id: string; name: string; email: string; lastInteractionAt: string; hidden: boolean; groupsTogether: number };
 
 /**
  * This person's accepted friends, and nobody else's. Every query here is
@@ -27,6 +27,13 @@ export async function listFriends(userId: string): Promise<Friend[]> {
       email: users.email,
       lastInteractionAt: friendships.lastInteractionAt,
       hidden: sql<boolean>`coalesce(${friendPrefs.hiddenFromSuggestions}, false)`,
+      // Live groups both are in now, for "In 2 groups together".
+      groupsTogether: sql<number>`(
+        SELECT count(*)::int FROM ${groupMembers} mine
+        JOIN ${groupMembers} theirs ON theirs.group_id = mine.group_id
+        JOIN ${groups} g ON g.id = mine.group_id
+        WHERE mine.user_id = ${userId} AND theirs.user_id = ${users.id} AND g.deleted_at IS NULL
+      )`,
     })
     .from(friendships)
     .innerJoin(

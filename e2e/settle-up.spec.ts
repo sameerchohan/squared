@@ -178,7 +178,7 @@ test("a recipient with no way to get paid: the payer is told, the payee is promp
   await expect(page).toHaveURL(/\/account\?return=/);
   await page.getByRole("textbox", { name: "Venmo username", exact: true }).fill("@alex-venmo");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("status")).toContainText("Saved.");
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
   await page.getByRole("link", { name: "Back to the group" }).last().click();
   await expect(page).toHaveURL(new RegExp(`/groups/${group.id}$`));
   await expect(banner).toBeHidden();
