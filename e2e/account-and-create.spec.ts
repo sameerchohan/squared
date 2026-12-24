@@ -66,7 +66,7 @@ test("the account page cleans what people type, explains what it can't, and test
   await save.scrollIntoViewIfNeeded();
   await expectFullyVisible(page, save);
   await save.click();
-  await expect(page.getByRole("status")).toContainText("Saved.");
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
 
   // Shown back cleaned, and stored that way.
   await expect(page.getByRole("textbox", { name: "Venmo username", exact: true })).toHaveValue("Dana-Pays");

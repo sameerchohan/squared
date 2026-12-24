@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, Stat } from "@/components/app-shell";
 import { NavArrow } from "@/components/nav-arrow";
 import {
@@ -38,6 +38,7 @@ type Me = {
   name: string;
   stripeOnboardingStatus: string;
   emailVerified: boolean;
+  waiting?: number;
 };
 type GroupSummary = {
   id: string;
@@ -57,8 +58,11 @@ export function DashboardView({
   initial,
   stripeReturn,
   deletedName = null,
+  startWith = null,
 }: {
   initial: Dashboard;
+  /** A friend picked from the Friends page to start a group with. */
+  startWith?: { id: string; name: string } | null;
   /** The name of a group just deleted, to say so once. */
   deletedName?: string | null;
   /** Set when Stripe has just sent the user back from onboarding. */
@@ -72,6 +76,7 @@ export function DashboardView({
   const [tab, setTab] = useState<"active" | "archived">("active");
   // A group just made: offer to add people to it straight away.
   const [addingTo, setAddingTo] = useState<{ id: string; name: string } | null>(null);
+  const [startingWith, setStartingWith] = useState(startWith);
   const [sharingTo, setSharingTo] = useState<{ id: string; name: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
@@ -354,6 +359,7 @@ export function DashboardView({
           </Card>
 
           <CreateGroupCard
+            startWith={startingWith}
             onCreated={(group) => {
               reload();
               setAddingTo(group);
@@ -368,7 +374,11 @@ export function DashboardView({
           groupName={addingTo.name}
           open
           dismissLabel="Skip for now"
-          onClose={() => setAddingTo(null)}
+          preselect={startingWith ? [startingWith.id] : []}
+          onClose={() => {
+            setAddingTo(null);
+            setStartingWith(null);
+          }}
           onSent={() => router.push(`/groups/${addingTo.id}`)}
           onShareLink={() => {
             setSharingTo(addingTo);
@@ -384,10 +394,19 @@ export function DashboardView({
 function CreateGroupCard({
   onCreated,
   stripeAvailable,
+  startWith = null,
 }: {
   onCreated: (group: { id: string; name: string }) => void;
   stripeAvailable: boolean;
+  startWith?: { id: string; name: string } | null;
 }) {
+  const nameRef = useRef<HTMLInputElement>(null);
+  // Arriving from "Start a group with…": straight to the name.
+  useEffect(() => {
+    if (!startWith) return;
+    nameRef.current?.scrollIntoView({ block: "center" });
+    nameRef.current?.focus({ preventScroll: true });
+  }, [startWith]);
   const [name, setName] = useState("");
   // Payment app by default: real money through apps people already use,
   // confirmed by whoever it was sent to.
@@ -428,6 +447,11 @@ function CreateGroupCard({
       <CardHeader title="New group" description="A trip, an apartment, a dinner club." />
       <form onSubmit={submit} noValidate className="flex flex-col gap-4 p-5">
         {formError && <Alert>{formError}</Alert>}
+        {startWith && (
+          <p className="rounded-lg bg-[var(--brand-subtle)] px-3 py-2 text-[13px] text-[var(--text)]">
+            Starting a group with <span className="font-medium">{startWith.name}</span>. Name it, and you can invite them next.
+          </p>
+        )}
         {justCreated && (
           <div className="flex items-center gap-2 rounded-lg border border-[var(--positive)]/25 bg-[var(--positive-subtle)] px-3 py-2 text-[13px] text-[var(--positive)]">
             <CheckIcon className="h-4 w-4" />
@@ -437,6 +461,7 @@ function CreateGroupCard({
         <Field label="Group name" error={fieldError} required>
           {({ id, describedBy, invalid }) => (
             <Input
+              ref={nameRef}
               id={id}
               aria-describedby={describedBy}
               placeholder="Barcelona trip"

@@ -28,6 +28,7 @@ import { ApiError } from "./errors";
 import { isScanConfigured } from "./receipt-scan";
 import { appEnv, stripePaymentsEnabled } from "./features";
 import { shareCountsFilter } from "./share-counting";
+import { receivedFriendRequests } from "./friend-requests";
 import { loadGroupInvitations, myInvitations } from "./invitations";
 
 /** What a value looks like after a trip through JSON: dates become strings. */
@@ -81,7 +82,9 @@ export async function loadMe(userId: string) {
     // Valid token for a user that no longer exists.
     throw new ApiError(401, "Not signed in");
   }
-  return user;
+  // For the Friends badge: friend requests and group invites waiting on them.
+  const waiting = (await receivedFriendRequests(userId)).length + (await myInvitations(userId)).length;
+  return { ...user, waiting };
 }
 
 export async function loadGroupsForUser(userId: string) {

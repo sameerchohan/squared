@@ -49,11 +49,13 @@ export function AccountView({
   me,
   features,
   initialHandles,
+  initialInvitePrivacy = "anyone",
   returnTo,
 }: {
-  me: { name: string; email: string };
+  me: { name: string; email: string; waiting?: number };
   features: Features;
   initialHandles: Handles;
+  initialInvitePrivacy?: InvitePrivacy;
   returnTo: string | null;
 }) {
   const [values, setValues] = useState<Record<FieldName, string>>({
@@ -235,7 +237,73 @@ export function AccountView({
             </Button>
           </form>
         </Card>
+        <InvitePrivacyCard initial={initialInvitePrivacy} />
       </div>
     </AppShell>
+  );
+}
+
+type InvitePrivacy = "anyone" | "friends_only";
+
+const PRIVACY_CHOICES: { value: InvitePrivacy; label: string; hint: string }[] = [
+  { value: "anyone", label: "Anyone with my email", hint: "Invites from people you don't know yet still show up for you to accept or decline." },
+  { value: "friends_only", label: "Only friends", hint: "Anyone else's invite never reaches you, and they aren't told." },
+];
+
+/** Who can invite this person to groups. Saved the moment it's picked. */
+function InvitePrivacyCard({ initial }: { initial: InvitePrivacy }) {
+  const [value, setValue] = useState<InvitePrivacy>(initial);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function choose(next: InvitePrivacy) {
+    if (next === value) return;
+    const before = value;
+    setValue(next);
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await api("/api/me/privacy", { method: "PATCH", body: { invitePrivacy: next } });
+      setStatus(next === "friends_only" ? "Saved. Only friends can invite you now." : "Saved. Anyone with your email can invite you.");
+    } catch (e) {
+      setValue(before);
+      setError(e instanceof Error ? e.message : "Couldn't save that. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="mt-6">
+      <CardHeader title="Who can invite you to groups" description="Friends can always invite you. Nobody is told which you picked." />
+      <fieldset className="flex flex-col gap-2 p-5" disabled={saving}>
+        <legend className="sr-only">Who can invite you to groups</legend>
+        {error && <Alert>{error}</Alert>}
+        {PRIVACY_CHOICES.map((c) => (
+          <label
+            key={c.value}
+            className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-[var(--border)] px-3 py-2.5 has-[:checked]:border-[var(--brand)] has-[:checked]:bg-[var(--brand-subtle)]"
+          >
+            <input
+              type="radio"
+              name="invite-privacy"
+              value={c.value}
+              checked={value === c.value}
+              onChange={() => choose(c.value)}
+              className="mt-1 h-4 w-4 accent-[var(--brand)]"
+            />
+            <span>
+              <span className="block text-[14px] font-medium">{c.label}</span>
+              <span className="block text-[12px] text-[var(--text-muted)]">{c.hint}</span>
+            </span>
+          </label>
+        ))}
+        <p role="status" className="min-h-5 text-[13px] text-[var(--positive)]">
+          {status}
+        </p>
+      </fieldset>
+    </Card>
   );
 }

@@ -679,3 +679,17 @@ The same check showed one thing working that wasn't expected to need the lock: t
 On the unfixed build the test fails (Send at 1466px); on the fixed build it passes.
 
 **Lesson.** `sticky` inside an `overflow: hidden` parent doesn't stick. For a sheet with a fixed header and footer, cap the height and scroll the middle. And test with realistic data: one or two friends hid the bug, ten exposed it.
+
+---
+
+## 52. The phone header got too wide, and the sideways-scroll check couldn't see it
+
+**Symptom.** Screenshots of the new Friends page at 375px showed the header's Sign out button cut off at the right edge. A full-page screenshot showed a strip down the right side: the whole page scrolled sideways by 13px. Every browser test that checks "no sideways scroll" had passed on the phone.
+
+**Diagnosis.**
+- **The header:** adding the Friends link made the masthead's controls 388px wide on a 375px screen.
+- **The check:** `expectNoSideways` compared `scrollWidth` with `window.innerWidth`. On an emulated phone (`isMobile`), as on a real one, the browser widens its layout viewport to fit content that overflows. A probe measured `scrollWidth` 388 and `innerWidth` 388. The difference was zero exactly when there was a bug to find, so the check could never fail on a phone.
+
+**Fix.** The check now measures against the device's own width (`page.viewportSize().width`). The header drops the small person icon beside the avatar on phones (the avatar link already goes to the account page, with the same label), which brings it to exactly 375px. The full suite was then rerun under the stricter check: no other page scrolls sideways.
+
+**Lesson.** A check that compares a value with something derived from the same layout can be blind to the very thing it checks. Measure against a fixed reference, and confirm the check fails on the known bug (here, the old check passed on the 388px page).

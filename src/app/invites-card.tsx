@@ -27,7 +27,7 @@ export function settleLine(options: SettlementOption[]) {
  * the invite at once and is only sent after five seconds, so it can be
  * undone; leaving the page in that window just leaves the invite waiting.
  */
-export function InvitesCard({ invites, onChanged }: { invites: Invite[]; onChanged: () => void }) {
+export function InvitesCard({ invites, onChanged, className = "mt-6" }: { invites: Invite[]; onChanged: () => void; className?: string }) {
   const router = useRouter();
   const [joining, setJoining] = useState<string | null>(null);
   const [declined, setDeclined] = useState<{ invite: Invite; timer: ReturnType<typeof setTimeout> } | null>(null);
@@ -92,7 +92,7 @@ export function InvitesCard({ invites, onChanged }: { invites: Invite[]; onChang
   if (shown.length === 0 && !declined && !error) return null;
 
   return (
-    <Card className="mt-6">
+    <Card className={className}>
       <CardHeader title={shown.length === 1 ? "1 invite" : `${shown.length} invites`} description="Groups you've been asked to join." />
       {error && (
         <div className="px-5 pb-3">

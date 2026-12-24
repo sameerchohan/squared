@@ -111,6 +111,10 @@ export async function scrollDown(page: Page) {
 
 /** No horizontal scrolling: nothing pushed past the edge of a phone screen. */
 export async function expectNoSideways(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  // Against the device's own width, not window.innerWidth: a phone (isMobile)
+  // widens its layout viewport to fit content that overflows, so innerWidth
+  // grows with the bug and the difference stays zero (engineering log 52).
+  const width = page.viewportSize()!.width;
+  const overflow = await page.evaluate((w) => document.documentElement.scrollWidth - w, width);
   expect(overflow, "page scrolls sideways").toBeLessThanOrEqual(1);
 }

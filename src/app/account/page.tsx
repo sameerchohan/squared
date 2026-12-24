@@ -33,6 +33,7 @@ export default async function AccountPage({
       phoneE164: users.phoneE164,
       zelleContact: users.zelleContact,
       preferredPaymentApp: users.preferredPaymentApp,
+      invitePrivacy: users.invitePrivacy,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -40,6 +41,12 @@ export default async function AccountPage({
 
   const { return: returnTo } = await searchParams;
   return (
-    <AccountView me={me} features={loadFeatures()} initialHandles={handles} returnTo={safeReturn(returnTo)} />
+    <AccountView
+      me={me}
+      features={loadFeatures()}
+      initialHandles={handles}
+      initialInvitePrivacy={handles.invitePrivacy === "friends_only" ? "friends_only" : "anyone"}
+      returnTo={safeReturn(returnTo)}
+    />
   );
 }
