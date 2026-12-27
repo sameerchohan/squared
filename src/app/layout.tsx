@@ -33,9 +33,18 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
+  // Absolute URLs for preview images, which messaging apps fetch on their own.
+  metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
   title: "Squared — Split expenses, settle up for real",
   description:
     "Track shared expenses with friends and settle up with the payment apps you already use.",
+  openGraph: {
+    title: "Squared — Split expenses, settle up for real",
+    description: "Track shared costs with friends, then pay each other back in the apps you already use.",
+    siteName: "Squared",
+    type: "website",
+  },
+  twitter: { card: "summary_large_image" },
 };
 
 // Runs before first paint, so a saved theme is applied while the HTML is
