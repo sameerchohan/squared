@@ -97,6 +97,11 @@ The owner (stored as `groups.created_by`, which now means "owner" rather than "w
 
 The existing leave rules still apply first: settled up, no payment waiting for confirmation, and (except for the last member) no expenses paid. User-facing messages say "owner" instead of "creator", since the two can now differ.
 
+### Row actions live in a "…" menu, and the theme lives under the avatar
+Each member and friend row ends in one "…" button that opens a menu of what you can do there: on a member, Make owner and Remove (for the owner) or Leave group (on your own row); on a friend, Start a group with them, Hide from suggestions, Remove friend and Block. Destructive items are red and sit last, and the ones that can't be undone still confirm. A row with nothing you can do has no button. The header keeps only Friends and the avatar; the avatar opens a profile menu with who's signed in, Account and payment details, the theme (Light, System, Dark) and Sign out, on phone and desktop alike. All of these use one `ActionMenu` with real menu semantics: arrows and Home/End move, Escape closes and returns focus, and choosing a theme keeps the menu open so the change can be seen.
+
+Joining a group, by link (after signing in or up if need be) or by accepting an invite, lands on the group with a pop-up saying they've been added. It stays while hovered or focused, closes on its own after six seconds, and doesn't come back on reload.
+
 ### Browser tests run on a phone and a desktop, in both themes
 Every end-to-end test runs four times: a 375px phone and a desktop, each in light and dark. Two bugs in this project's history were invisible to unit tests and to a build: a dialog that opened off-screen once the page had been scrolled, and a field that lost focus on every keystroke. So the browser tests open every dialog from a scrolled-down page and assert its box sits inside the viewport once its entrance animation has finished, type amounts one key at a time rather than with `fill()`, and walk dialogs with Tab, Shift+Tab and Escape. Each of those checks was confirmed to fail with its bug reintroduced.
 

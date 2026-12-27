@@ -43,7 +43,14 @@ test("share the link; a new person signs up from it and lands in the group", asy
   await s.getByLabel("Password").fill("e2e-password-123");
   await s.getByRole("button", { name: /Create account/ }).click();
   await expect(s).toHaveURL(new RegExp(`/groups/${group.id}$`));
-  await expect(s.getByRole("status").filter({ hasText: "You joined Cabo 2027." })).toBeVisible();
+  // A pop-up says they're in: fully on screen, gone on its own, not back on reload.
+  const toast = s.getByRole("status").filter({ hasText: "You've been added to Cabo 2027" });
+  await expectFullyVisible(s, toast);
+  await expectNoSideways(s);
+  await expect(toast).toBeHidden({ timeout: 9000 });
+  await s.reload();
+  await expect(s.getByRole("heading", { name: /Cabo 2027/ }).first()).toBeVisible();
+  await expect(s.getByText("You've been added to Cabo 2027")).toHaveCount(0);
   await stranger.close();
 
   // Blair, already signed in elsewhere, would just be taken in; Alex sees the use counted.
@@ -62,7 +69,7 @@ test("a signed-in person joins the moment they open the link", async ({ browser 
 
   await dana.page.goto(new URL(url).pathname);
   await expect(dana.page).toHaveURL(new RegExp(`/groups/${group.id}$`));
-  await expect(dana.page.getByText("You joined Ski house.")).toBeVisible();
+  await expect(dana.page.getByText("You've been added to Ski house")).toBeVisible();
   // The ?joined=1 that showed the banner is gone from the address bar.
   expect(dana.page.url()).not.toContain("joined");
 });

@@ -40,7 +40,7 @@ function getServerSnapshot(): Theme {
   return "system";
 }
 
-function setTheme(next: Theme) {
+export function setTheme(next: Theme) {
   const root = document.documentElement;
   // "system" removes the attribute entirely, so color-scheme falls back to
   // the bare :root rule and follows the operating system again.
@@ -55,11 +55,16 @@ function setTheme(next: Theme) {
   listeners.forEach((notify) => notify());
 }
 
-const OPTIONS: { value: Theme; label: string; Icon: typeof SunIcon }[] = [
+export const THEME_OPTIONS: { value: Theme; label: string; Icon: typeof SunIcon }[] = [
   { value: "light", label: "Light", Icon: SunIcon },
   { value: "system", label: "System", Icon: MonitorIcon },
   { value: "dark", label: "Dark", Icon: MoonIcon },
 ];
+
+/** The saved theme, kept in step with other tabs. */
+export function useTheme(): Theme {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
 
 /* Three states rather than two: a binary switch silently overrides the
    operating system forever, with no way back to following it. */
@@ -72,7 +77,7 @@ export function ThemeToggle() {
       aria-label="Color theme"
       className="flex items-center gap-0.5 rounded-lg p-0.5 ring-1 ring-white/15"
     >
-      {OPTIONS.map(({ value, label, Icon }) => {
+      {THEME_OPTIONS.map(({ value, label, Icon }) => {
         const active = theme === value;
         return (
           <button

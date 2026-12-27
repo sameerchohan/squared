@@ -52,7 +52,7 @@ test("add a friend and a new address from the Members card; the friend joins fro
   await expectNoSideways(dana.page);
   await dana.page.getByRole("button", { name: "Join group" }).click();
   await expect(dana.page).toHaveURL(new RegExp(`/groups/${group.id}`));
-  await expect(dana.page.getByRole("status").filter({ hasText: "You joined Cabo 2027." })).toBeVisible();
+  await expect(dana.page.getByRole("status").filter({ hasText: "You've been added to Cabo 2027" })).toBeVisible();
 
   // Alex's Invited list no longer has Dana; the typed address can be canceled.
   await page.reload();
