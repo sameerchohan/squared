@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "@/components/icons";
-import { Alert, Avatar, Button, CollapsibleCard, Dialog, Field, Input, cx } from "@/components/ui";
+import { Alert, Avatar, Button, CollapsibleCard, Dialog, Field, Input, Select, Toast, cx } from "@/components/ui";
 import type { PaymentApp } from "@/db/schema";
 import { achGrossUp } from "@/lib/ach-fee";
 import { api, RequestError } from "@/lib/client";
@@ -277,9 +277,12 @@ export function SettleUpCard({
   meId,
   nameOf,
   onChanged,
+  net = [],
 }: {
   groupId: string;
   options: SettlementOption[];
+  /** Everyone's net position, for who can be recorded as having paid you. */
+  net?: { userId: string; netCents: number; invited?: boolean }[];
   suggestedTransfers: Transfer[];
   members: SettleMember[];
   settlements: SettleSettlement[];
@@ -293,10 +296,26 @@ export function SettleUpCard({
   const myWaiting = settlements.filter((s) => s.status === "awaiting_confirmation" && s.fromUser === meId);
 
   const [paying, setPaying] = useState<{ transfer: Transfer; via: "app" | "trust" | "ach" } | null>(null);
+  const [recording, setRecording] = useState(false);
+  // A pop-up, not the card's notice: recording the last payment clears the
+  // group, and the card (with anything inside it) goes away.
+  const [recorded, setRecorded] = useState<string | null>(null);
+  const recordedToast = recorded && <Toast title={recorded} onClose={() => setRecorded(null)} />;
+  const myCredit = net.find((n) => n.userId === meId)?.netCents ?? 0;
+  // Anyone who owes, people who owe you directly first, so "Record a payment
+  // made to me" works however the simplified transfers happen to pair people.
+  const payers = net
+    // Invited people who haven't joined can't pay anyone yet.
+    .filter((n) => n.netCents < 0 && n.userId !== meId && !n.invited)
+    .map((n) => {
+      const direct = owedToMe.find((t) => t.fromUser === n.userId);
+      return { id: n.userId, name: nameOf(n.userId), maxCents: Math.min(-n.netCents, myCredit), suggestedCents: direct?.amountCents ?? null };
+    })
+    .sort((a, b) => Number(b.suggestedCents !== null) - Number(a.suggestedCents !== null) || a.name.localeCompare(b.name));
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  if (suggestedTransfers.length === 0 && myWaiting.length === 0) return null;
+  if (suggestedTransfers.length === 0 && myWaiting.length === 0) return recordedToast || null;
   const memberOf = (id: string) => members.find((m) => m.id === id);
   const usesApps = options.includes("payment_app");
 
@@ -420,6 +439,17 @@ export function SettleUpCard({
           </ul>
         )}
 
+        {myCredit > 0 && payers.length > 0 && (
+          <div className="border-t border-[var(--border)] pt-4">
+            <Button variant="secondary" size="sm" className="h-11 w-full sm:h-9 sm:w-auto" onClick={() => setRecording(true)}>
+              Record a payment made to me
+            </Button>
+            <p className="mt-1.5 text-[12px] text-[var(--text-faint)]">
+              {"Someone paid you another way and didn't mark it? Record it here."}
+            </p>
+          </div>
+        )}
+
         <p className="border-t border-[var(--border)] pt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">
           This group settles up with {options.map((o) => OPTION_TEXT[o]).join(" or ")}.{" "}
           {usesApps && "Squared doesn't move the money: payments go through the app you pick."}
@@ -447,6 +477,19 @@ export function SettleUpCard({
           }}
         />
       )}
+      {recording && (
+        <RecordReceivedDialog
+          groupId={groupId}
+          payers={payers}
+          onClose={() => setRecording(false)}
+          onDone={(message) => {
+            setRecording(false);
+            setError(null);
+            setRecorded(message);
+            onChanged();
+          }}
+        />
+      )}
       {paying?.via === "ach" && (
         <AchDialog
           groupId={groupId}
@@ -456,6 +499,7 @@ export function SettleUpCard({
           onClose={() => setPaying(null)}
         />
       )}
+      {recordedToast}
     </CollapsibleCard>
   );
 }
@@ -1065,6 +1109,103 @@ function AchDialog({
           </Button>
           <Button size="sm" className={cx("h-11 sm:h-9")} loading={busy} disabled={!ready || amount.cents === null} onClick={start}>
             Continue to your bank
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * "Record a payment made to me": the person who was paid says who paid them
+ * and how much, when the payer paid another way and never marked it. It
+ * counts at once; the amount starts at what they'd settle in the suggested
+ * transfers, and can't be more than they owe you.
+ */
+function RecordReceivedDialog({
+  groupId,
+  payers,
+  onClose,
+  onDone,
+}: {
+  groupId: string;
+  payers: { id: string; name: string; maxCents: number; suggestedCents: number | null }[];
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [payerId, setPayerId] = useState(payers[0]?.id ?? "");
+  const payer = payers.find((p) => p.id === payerId) ?? payers[0];
+  const startAt = (p: (typeof payers)[number]) => ((p.suggestedCents ?? p.maxCents) / 100).toFixed(2);
+  const [text, setText] = useState(payer ? startAt(payer) : "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const parsed = parseDollarsToCents(text);
+  const fieldError =
+    parsed === null || parsed < 1
+      ? "Enter an amount like 12.50."
+      : payer && parsed > payer.maxCents
+        ? `That's more than ${payer.name} owes you here (${formatCents(payer.maxCents)}).`
+        : undefined;
+  const cents = fieldError ? null : parsed;
+
+  async function record() {
+    if (cents === null || !payer) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/api/groups/${groupId}/settlements/received`, { method: "POST", body: { fromUser: payer.id, amountCents: cents } });
+      onDone(`Recorded ${formatCents(cents)} from ${payer.name}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't record that payment.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={() => !saving && onClose()} title="Record a payment made to you" description="For money that reached you outside Squared.">
+      <div className="flex flex-col gap-4 p-5">
+        <Field label="Who paid you?">
+          {({ id }) => (
+            <Select
+              id={id}
+              value={payerId}
+              onChange={(e) => {
+                setPayerId(e.target.value);
+                const next = payers.find((p) => p.id === e.target.value);
+                if (next) setText(startAt(next));
+              }}
+            >
+              {payers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        {payer && (
+          <Field label="Amount" hint={`Up to ${formatCents(payer.maxCents)}, what ${payer.name} owes you here.`} error={fieldError}>
+            {({ id, describedBy, invalid }) => (
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[16px] text-[var(--text-muted)]">$</span>
+                <Input id={id} aria-describedby={describedBy} inputMode="decimal" className="pl-7 tnum" invalid={invalid} value={text} onChange={(e) => setText(e.target.value)} />
+              </div>
+            )}
+          </Field>
+        )}
+        <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
+          This records that {payer?.name ?? "they"} paid you {cents !== null ? formatCents(cents) : "this"} outside Squared. It counts as paid
+          right away, and everyone in the group sees it.
+        </p>
+        {error && <Alert>{error}</Alert>}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" size="sm" className="h-11 sm:h-9" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button size="sm" className="h-11 sm:h-9" loading={saving} disabled={cents === null} onClick={record}>
+            Record payment
           </Button>
         </div>
       </div>

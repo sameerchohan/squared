@@ -67,6 +67,7 @@ export function describeSettlement(
   const who = (id: string) => (id === meId ? "you" : nameOf(id));
 
   if (s.method === "cash") return { label: "Paid outside Squared", tone: "positive" };
+  if (s.method === "received") return { label: `Paid outside Squared · Recorded by ${who(s.toUser)}`, tone: "positive" };
 
   if (s.method === "payment_app") {
     const app = APP_LABEL[s.paymentApp as PaymentApp] ?? "Payment app";

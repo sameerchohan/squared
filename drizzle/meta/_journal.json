@@ -92,6 +92,13 @@
       "when": 1798141066607,
       "tag": "0012_friend_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798396148533,
+      "tag": "0013_settlement_received",
+      "breakpoints": true
     }
   ]
 }

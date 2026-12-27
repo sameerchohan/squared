@@ -108,26 +108,25 @@ export const SpinnerIcon = ({ className = "h-4 w-4" }: IconProps) => (
   </svg>
 );
 
-export const SquaredMark = ({ className = "h-7 w-7" }: IconProps) => (
-  // Two ledger rules with a balanced third: the mark is the idea of the app —
-  // entries above, the settled line beneath.
-  <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
-    <rect width="32" height="32" rx="9" fill="var(--brand)" />
-    <path
-      d="M10 12h12M10 16h8"
-      stroke="var(--on-brand)"
-      strokeWidth={2}
-      strokeLinecap="round"
-      opacity={0.45}
-    />
-    <path
-      d="M10 21h12"
-      stroke="var(--on-brand)"
-      strokeWidth={2.5}
-      strokeLinecap="round"
-    />
-  </svg>
-);
+/* The Squared mark: a settled block with one square still to place. The
+   colours are the logo's own, not theme tokens, so it reads the same in
+   light and dark. "tile" is the app icon (pine tile); "bare" drops the tile
+   for dark surfaces like the masthead, where a pine tile would vanish. */
+export const SquaredMark = ({ className = "h-7 w-7", variant = "tile" }: IconProps & { variant?: "tile" | "bare" }) =>
+  variant === "bare" ? (
+    <svg viewBox="6 6 52 52" className={className} aria-hidden="true">
+      <path fill="#f4faf7" d="M11 6H29.2A5 5 0 0 1 34.2 11V24.8A5 5 0 0 0 39.2 29.8H53A5 5 0 0 1 58 34.8V53A5 5 0 0 1 53 58H11A5 5 0 0 1 6 53V11A5 5 0 0 1 11 6Z" />
+      <path fill="#6bbfa2" d="M42.2 6H53A5 5 0 0 1 58 11V21.8A5 5 0 0 1 53 26.8H42.2A5 5 0 0 1 37.2 21.8V11A5 5 0 0 1 42.2 6Z" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 512 512" className={className} aria-hidden="true">
+      <path fill="#1b4d3e" d="M115.2 0H396.8A115.2 115.2 0 0 1 512 115.2V396.8A115.2 115.2 0 0 1 396.8 512H115.2A115.2 115.2 0 0 1 0 396.8V115.2A115.2 115.2 0 0 1 115.2 0Z" />
+      <g transform="translate(35.4462 35.4462) scale(6.89231)">
+        <path fill="#f4faf7" d="M11 6H29.2A5 5 0 0 1 34.2 11V24.8A5 5 0 0 0 39.2 29.8H53A5 5 0 0 1 58 34.8V53A5 5 0 0 1 53 58H11A5 5 0 0 1 6 53V11A5 5 0 0 1 11 6Z" />
+        <path fill="#6bbfa2" d="M42.2 6H53A5 5 0 0 1 58 11V21.8A5 5 0 0 1 53 26.8H42.2A5 5 0 0 1 37.2 21.8V11A5 5 0 0 1 42.2 6Z" />
+      </g>
+    </svg>
+  );
 
 export const CameraIcon = (p: IconProps) => (
   <Svg {...p}>

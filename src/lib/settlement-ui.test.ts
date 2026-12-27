@@ -68,6 +68,7 @@ describe("describeSettlement", () => {
     [{ method: "payment_app", paymentApp: "venmo", status: "declined" }, "Venmo · Declined", "muted"],
     [{ method: "payment_app", paymentApp: "venmo", status: "canceled" }, "Venmo · Canceled by Blair", "muted"],
     [{ method: "cash", status: "succeeded" }, "Paid outside Squared", "positive"],
+    [{ method: "received", status: "succeeded" }, "Paid outside Squared · Recorded by Alex", "positive"],
     [{ method: "stripe", stripePaymentMethodType: "us_bank_account", status: "processing" }, "Bank transfer · Processing", "warning"],
     [{ method: "stripe", stripePaymentMethodType: "us_bank_account", status: "succeeded" }, "Bank transfer · Paid", "positive"],
     [{ method: "stripe", stripePaymentMethodType: "us_bank_account", status: "reversed" }, "Bank transfer · Reversed", "muted"],
@@ -76,6 +77,10 @@ describe("describeSettlement", () => {
     [{ method: "stripe", status: "pending" }, "Bank transfer · Waiting for payment", "warning"],
   ])("%j reads %s", (s, label, tone) => {
     expect(d(s)).toEqual({ label, tone });
+  });
+
+  it("says 'you' when you recorded a payment made to you", () => {
+    expect(d({ method: "received", status: "succeeded" }, "a").label).toBe("Paid outside Squared · Recorded by you");
   });
 
   it("says you, not your name", () => {

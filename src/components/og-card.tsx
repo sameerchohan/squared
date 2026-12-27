@@ -11,13 +11,12 @@ import { ImageResponse } from "next/og";
 export const OG_SIZE = { width: 1200, height: 630 };
 
 const GREEN = "#143b30";
-const MINT = "#4fae8e";
 const PAPER = "#f4f1ea";
 const MUTED = "#a9c3b8";
 
-// The SquaredMark from components/icons, with its colours filled in.
+// The bare SquaredMark (no tile), as on the masthead, since the card is pine already.
 const MARK = `data:image/svg+xml;base64,${Buffer.from(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${MINT}"/><path d="M10 12h12M10 16h8" stroke="#10231c" stroke-width="2" stroke-linecap="round" opacity="0.45"/><path d="M10 21h12" stroke="#10231c" stroke-width="2.5" stroke-linecap="round"/></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 52 52"><path fill="#f4faf7" d="M11 6H29.2A5 5 0 0 1 34.2 11V24.8A5 5 0 0 0 39.2 29.8H53A5 5 0 0 1 58 34.8V53A5 5 0 0 1 53 58H11A5 5 0 0 1 6 53V11A5 5 0 0 1 11 6Z"/><path fill="#6bbfa2" d="M42.2 6H53A5 5 0 0 1 58 11V21.8A5 5 0 0 1 53 26.8H42.2A5 5 0 0 1 37.2 21.8V11A5 5 0 0 1 42.2 6Z"/></svg>`
 ).toString("base64")}`;
 
 async function fonts() {
@@ -70,7 +69,7 @@ export async function ogCard({
       >
         <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={MARK} width={56} height={56} alt="" />
+          <img src={MARK} width={50} height={50} alt="" />
           <div style={{ fontSize: 34, fontWeight: 600, letterSpacing: -0.5 }}>Squared</div>
         </div>
 
