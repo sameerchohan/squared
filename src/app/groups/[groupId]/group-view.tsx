@@ -20,9 +20,11 @@ import {
   Input,
   Select,
   Skeleton,
+  Toast,
   cx,
 } from "@/components/ui";
 import { ExpenseForm, type FormMember } from "@/components/expense-form";
+import { ActionMenu } from "@/components/action-menu";
 import { NavArrow } from "@/components/nav-arrow";
 import {
   AlertIcon,
@@ -364,7 +366,7 @@ export function GroupView({
             silently widens the whole page past the viewport on a phone. */}
         <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex min-w-0 flex-col gap-6">
-            {justJoined && <JoinedBanner groupName={group.name} />}
+            {justJoined && <JoinedToast groupName={group.name} />}
             {group.archivedAt && (
               <ArchivedBanner
                 groupId={groupId}
@@ -1042,25 +1044,16 @@ function MembersCard({
                     )}
                   </div>
                 </div>
-                {!readOnly && isOwner && !self && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-10 shrink-0 px-2 text-[12px] sm:h-8"
-                    aria-label={`Make ${m.name} the owner`}
-                    onClick={() => setHandingTo(m)}
-                  >
-                    Make owner
-                  </Button>
-                )}
                 {canRemove && (self || members.length > 1) && (
-                  <IconButton
-                    label={self ? "Leave this group" : `Remove ${m.name}`}
-                    onClick={() => setRemoving(m)}
-                    className="transition-opacity duration-150 focus-within:opacity-100 hover:text-[var(--negative)] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/member:opacity-100"
-                  >
-                    <XIcon className="h-4 w-4" />
-                  </IconButton>
+                  <ActionMenu
+                    label={self ? "Options for you" : `Options for ${m.name}`}
+                    entries={[
+                      ...(isOwner && !self ? [{ label: "Make owner", onSelect: () => setHandingTo(m) }] : []),
+                      self
+                        ? { label: "Leave group", danger: true, onSelect: () => setRemoving(m) }
+                        : { label: "Remove from group", danger: true, onSelect: () => setRemoving(m) },
+                    ]}
+                  />
                 )}
               </li>
             );
@@ -1749,8 +1742,13 @@ function ArchivedBanner({
   );
 }
 
-/** Once, right after joining by link; the ?joined=1 that triggered it is removed from the address bar. */
-function JoinedBanner({ groupName }: { groupName: string }) {
+/**
+ * Once, right after joining (by link, after signing in or up if need be, or
+ * by accepting an invite): a pop-up saying they're in. The ?joined=1 that
+ * triggered it is removed from the address bar, so a reload doesn't repeat it.
+ */
+function JoinedToast({ groupName }: { groupName: string }) {
+  const [shown, setShown] = useState(true);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has("joined")) {
@@ -1758,9 +1756,13 @@ function JoinedBanner({ groupName }: { groupName: string }) {
       window.history.replaceState(null, "", url.pathname + url.search);
     }
   }, []);
+  if (!shown) return null;
   return (
-    <p role="status" className="rounded-xl border border-[var(--positive)]/25 bg-[var(--positive-subtle)] px-4 py-3 text-[14px] font-medium text-[var(--positive)]">
-      You joined {groupName}.
-    </p>
+    <Toast
+      title={`You've been added to ${groupName}`}
+      body="You'll see everyone's expenses and balances here. Add one when you've paid for something."
+      onClose={() => setShown(false)}
+    />
   );
 }
+

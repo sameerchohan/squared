@@ -6,10 +6,11 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { AlertIcon, ChevronDownIcon, SpinnerIcon, XIcon } from "./icons";
+import { AlertIcon, CheckIcon, ChevronDownIcon, SpinnerIcon, XIcon } from "./icons";
 
 /* -------------------------------------------------------------------------
    Primitives shared across every screen. Centralising them is what keeps the
@@ -801,7 +802,7 @@ export function IconButton({
   children,
   className,
   ...rest
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; ref?: React.Ref<HTMLButtonElement> }) {
   return (
     <button
       type="button"
@@ -819,5 +820,59 @@ export function IconButton({
     >
       {children}
     </button>
+  );
+}
+
+/* A short confirmation that floats over the page and goes away on its own:
+   at the bottom of a phone, where the thumb is, and the top right from sm
+   up. It waits while it's hovered or focused, so it never vanishes while
+   someone is reading it, and it can be closed. Rendered at the body, so no
+   animated ancestor can move it. */
+export function Toast({
+  title,
+  body,
+  onClose,
+  duration = 6000,
+}: {
+  title: string;
+  body?: string;
+  onClose: () => void;
+  duration?: number;
+}) {
+  const [held, setHeld] = useState(false);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    if (held) return;
+    const timer = window.setTimeout(() => close.current(), duration);
+    return () => window.clearTimeout(timer);
+  }, [held, duration]);
+
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex justify-center px-4 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] sm:bottom-auto sm:top-20 sm:justify-end sm:px-8 sm:pb-0">
+      <div
+        role="status"
+        onMouseEnter={() => setHeld(true)}
+        onMouseLeave={() => setHeld(false)}
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
+        className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-[var(--positive)]/30 bg-[var(--surface)] p-4 shadow-[var(--shadow-lg)]"
+      >
+        <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--positive-subtle)] text-[var(--positive)]">
+          <CheckIcon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] font-semibold">{title}</p>
+          {body && <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-muted)]">{body}</p>}
+        </div>
+        <IconButton label="Dismiss" onClick={onClose} className="-mr-1.5 -mt-1 shrink-0">
+          <XIcon className="h-4 w-4" />
+        </IconButton>
+      </div>
+    </div>,
+    document.body
   );
 }

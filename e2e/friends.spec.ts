@@ -63,7 +63,7 @@ test("start a group with a friend, hide, remove with undo, then block and unbloc
 
   // Start a group with Dana: the new group's sheet opens with Dana ticked.
   await page.getByRole("button", { name: "Options for Dana Kim" }).click();
-  await page.getByRole("link", { name: "Start a group with Dana" }).click();
+  await page.getByRole("menuitem", { name: "Start a group with Dana" }).click();
   await expect(page.getByText("Starting a group with Dana Kim.")).toBeVisible();
   await expect(page.getByLabel("Group name")).toBeFocused();
   await page.keyboard.type("Lake house");
@@ -77,13 +77,15 @@ test("start a group with a friend, hide, remove with undo, then block and unbloc
   // Hide Sam, then remove Dana and take it back.
   await page.goto("/friends");
   await page.getByRole("button", { name: "Options for Sam Lee" }).click();
-  await page.getByRole("button", { name: "Hide from suggestions" }).click();
+  await page.getByRole("menuitem", { name: "Hide from suggestions" }).click();
   await expect(page.getByText("Sam Lee won't be suggested. They're still your friend.")).toBeVisible();
   await expect(page.getByText("Hidden from suggestions", { exact: true })).toBeVisible();
 
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.getByRole("button", { name: "Options for Dana Kim" }).click();
-  await page.getByRole("button", { name: "Remove friend" }).click();
+  const danaMenu = page.getByRole("menu", { name: "Options for Dana Kim" });
+  await expectFullyVisible(page, danaMenu);
+  await danaMenu.getByRole("menuitem", { name: "Remove friend" }).click();
   const confirm = page.getByRole("dialog", { name: "Remove Dana Kim from your friends?" });
   await expectFullyVisible(page, confirm.getByRole("button", { name: "Remove" }));
   await confirm.getByRole("button", { name: "Remove" }).click();
@@ -98,7 +100,9 @@ test("start a group with a friend, hide, remove with undo, then block and unbloc
   const options = page.getByRole("button", { name: "Options for Dana Kim" });
   await options.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Block" }).focus();
+  // The menu opens on its first item; End jumps to the last, Block.
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Block" })).toBeFocused();
   await page.keyboard.press("Enter");
   const blockDialog = page.getByRole("dialog", { name: "Block Dana Kim?" });
   await expectFullyVisible(page, blockDialog.getByRole("button", { name: "Block" }));
