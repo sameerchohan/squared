@@ -295,3 +295,38 @@ test("the creator changes how the group settles up; others can't", async ({ brow
   await expect(blair.page.getByRole("button", { name: "I paid" })).toBeVisible();
   await expect(blair.page.getByRole("button", { name: "Pay with an app" })).toHaveCount(0);
 });
+
+test("the person owed records a payment made to them, and the debt clears", async ({ browser }) => {
+  const alex = await person(browser, "Alex");
+  const blair = await person(browser, "Blair");
+  const group = await groupWithDebt(alex, [blair], { options: ["payment_app"] });
+  const page = alex.page;
+  await page.goto(`/groups/${group.id}`);
+  await expect(page.getByText("Blair owes you $20.60")).toBeVisible();
+  await scrollDown(page);
+  await page.getByRole("button", { name: "Record a payment made to me" }).evaluate((el: HTMLElement) => el.click());
+  const dialog = page.getByRole("dialog", { name: "Record a payment made to you" });
+  await expectFullyVisible(page, dialog.getByRole("button", { name: "Record payment" }));
+  await expect(dialog.getByLabel("Who paid you?")).toHaveValue(blair.id);
+  const amount = dialog.getByLabel(/Amount/);
+  await expect(amount).toHaveValue("20.60");
+
+  // Too much is refused before anything is sent; typed one key at a time.
+  await amount.fill("");
+  await amount.pressSequentially("25");
+  await expect(dialog.getByText("That's more than Blair owes you here ($20.60).")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Record payment" })).toBeDisabled();
+  await amount.fill("");
+  await amount.pressSequentially("20.60");
+  await dialog.getByRole("button", { name: "Record payment" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Recorded $20.60 from Blair.")).toBeVisible();
+  await expectNoSideways(page);
+
+  // Blair sees it settled, and who recorded it.
+  await blair.page.goto(`/groups/${group.id}`);
+  const payments = blair.page.getByRole("button", { name: /^Payments/ });
+  if ((await payments.getAttribute("aria-expanded")) === "false") await payments.click();
+  await expect(blair.page.getByText("Paid outside Squared · Recorded by Alex").first()).toBeVisible();
+  await expect(blair.page.getByRole("button", { name: "Record a payment made to me" })).toHaveCount(0);
+});

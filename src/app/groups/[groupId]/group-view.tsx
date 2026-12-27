@@ -396,6 +396,7 @@ export function GroupView({
               groupId={groupId}
               options={group.settlementOptions}
               suggestedTransfers={balances.suggestedTransfers}
+              net={balances.balances}
               members={members}
               settlements={settlements}
               meId={me.id}

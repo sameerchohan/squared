@@ -70,7 +70,7 @@ export function AppShell({
               href="/"
               className="flex items-center gap-2.5 rounded-md transition-opacity duration-150 hover:opacity-85"
             >
-              <SquaredMark className="h-8 w-8" />
+              <SquaredMark variant="bare" className="h-7 w-7" />
               <span className="text-[16px] font-semibold tracking-tight">Squared</span>
             </Link>
 
