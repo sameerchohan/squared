@@ -40,7 +40,8 @@ test("the account page cleans what people type, explains what it can't, and test
   const me = await person(browser, "Dana");
   const page = me.page;
   await page.goto("/");
-  await page.getByRole("link", { name: "Your account and payment details" }).click();
+  await page.getByRole("button", { name: "Your profile and settings" }).click();
+  await page.getByRole("menuitem", { name: "Account and payment details" }).click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByText("Only people in your groups see these, and only when they're paying you.")).toBeVisible();
   await expectNoSideways(page);
@@ -107,4 +108,42 @@ test("the dashboard says how many payments are waiting for you", async ({ browse
   await expect(alex.page.getByText("1 payment to confirm")).toBeVisible();
   await expect(alex.page.getByText("1 to confirm")).toBeVisible();
   await expectNoSideways(alex.page);
+});
+
+test("the avatar opens a profile menu with the theme and signing out", async ({ browser }) => {
+  const me = await person(browser, "Robin Park");
+  const page = me.page;
+  await page.goto("/");
+  // No theme switch in the header any more.
+  await expect(page.getByRole("radiogroup", { name: "Color theme" })).toHaveCount(0);
+
+  const profile = page.getByRole("button", { name: "Your profile and settings" });
+  await profile.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Your profile and settings" });
+  await expectFullyVisible(page, menu);
+  await expect(menu).toContainText(me.email);
+  await expect(menu.getByRole("menuitem", { name: "Account and payment details" })).toBeFocused();
+  await expect(menu.getByRole("menuitemradio", { name: "System" })).toHaveAttribute("aria-checked", "true");
+
+  // Picking Dark applies at once, keeps the menu open, and lasts across a reload.
+  await menu.getByRole("menuitemradio", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(menu.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(profile).toBeFocused();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await profile.click();
+  await menu.getByRole("menuitemradio", { name: "System" }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+
+  // A click elsewhere closes it; signing out is in it too.
+  await page.mouse.click(5, 400);
+  await expect(menu).toBeHidden();
+  await expectNoSideways(page);
+  await profile.click();
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login/);
 });

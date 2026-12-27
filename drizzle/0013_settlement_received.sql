@@ -1,0 +1,2 @@
+ALTER TABLE "settlements" DROP CONSTRAINT "settlements_method_check";--> statement-breakpoint
+ALTER TABLE "settlements" ADD CONSTRAINT "settlements_method_check" CHECK ("settlements"."method" IN ('stripe', 'cash', 'payment_app', 'received'));

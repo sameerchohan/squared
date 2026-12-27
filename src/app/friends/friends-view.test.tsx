@@ -56,19 +56,27 @@ describe("FriendsView: friends", () => {
     expect(screen.getByText("Hidden from suggestions")).toBeInTheDocument();
   });
 
-  it("opens a friend's options, and starts a group with them", () => {
+  it("opens a friend's menu, and starts a group with them", () => {
     render(<FriendsView me={me} features={features} initial={data()} />);
     const toggle = screen.getByRole("button", { name: "Options for Priya Shah" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-haspopup", "menu");
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("link", { name: "Start a group with Priya" })).toHaveAttribute("href", "/?with=priya");
+    const menu = screen.getByRole("menu", { name: "Options for Priya Shah" });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Start a group with Priya",
+      "Hide from suggestions",
+      "Remove friend",
+      "Block",
+    ]);
+    expect(within(menu).getByRole("menuitem", { name: "Start a group with Priya" })).toHaveAttribute("href", "/?with=priya");
   });
 
   it("hides and unhides from suggestions", async () => {
     render(<FriendsView me={me} features={features} initial={data()} />);
     fireEvent.click(screen.getByRole("button", { name: "Options for Sam Lee" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Show in suggestions" })));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Show in suggestions" })));
     expect(writes()).toEqual([{ path: "/api/friends/sam", method: "PATCH", body: { hiddenFromSuggestions: false }, keepalive: undefined }]);
     expect(await screen.findByText("Sam Lee shows in suggestions again.")).toBeInTheDocument();
   });
@@ -77,7 +85,7 @@ describe("FriendsView: friends", () => {
     vi.useFakeTimers();
     render(<FriendsView me={me} features={features} initial={data()} />);
     fireEvent.click(screen.getByRole("button", { name: "Options for Priya Shah" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove friend" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove friend" }));
     const dialog = screen.getByRole("dialog", { name: "Remove Priya Shah from your friends?" });
     expect(dialog).toHaveTextContent("You'll stay in your shared groups. Priya won't be notified.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
@@ -90,7 +98,7 @@ describe("FriendsView: friends", () => {
     expect(writes()).toEqual([]);
     // Again, and let it go through.
     fireEvent.click(screen.getByRole("button", { name: "Options for Priya Shah" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove friend" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove friend" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
     await act(async () => vi.advanceTimersByTime(4900));
     expect(writes()).toEqual([]);
@@ -103,7 +111,7 @@ describe("FriendsView: friends", () => {
     vi.useFakeTimers();
     const { unmount } = render(<FriendsView me={me} features={features} initial={data()} />);
     fireEvent.click(screen.getByRole("button", { name: "Options for Priya Shah" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove friend" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove friend" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
     unmount();
     expect(writes()).toEqual([{ path: "/api/friends/priya", method: "DELETE", body: undefined, keepalive: true }]);
@@ -112,7 +120,7 @@ describe("FriendsView: friends", () => {
   it("blocks after saying what it means", async () => {
     render(<FriendsView me={me} features={features} initial={data()} />);
     fireEvent.click(screen.getByRole("button", { name: "Options for Priya Shah" }));
-    fireEvent.click(screen.getByRole("button", { name: "Block" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Block" }));
     const dialog = screen.getByRole("dialog", { name: "Block Priya Shah?" });
     expect(dialog).toHaveTextContent("won't be told");
     expect(dialog).toHaveTextContent("Groups you already share stay as they are");

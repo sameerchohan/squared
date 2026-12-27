@@ -14,14 +14,31 @@ test("hand the group over, leave as owner by naming a successor, and the last on
   await scrollDown(page);
   const members = page.getByRole("button", { name: /^Members/ });
   if ((await members.getAttribute("aria-expanded")) === "false") await members.evaluate((el: HTMLElement) => el.click());
-  await page.getByRole("button", { name: "Make Blair Cho the owner" }).focus();
+  // The "…" menu on Blair's row, by keyboard: open it, arrow to the item, Enter.
+  const blairMenu = page.getByRole("button", { name: "Options for Blair Cho" });
+  await blairMenu.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Options for Blair Cho" });
+  await expectFullyVisible(page, menu);
+  await expect(menu.getByRole("menuitem", { name: "Make owner" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Remove from group" })).toBeFocused();
+  // Escape closes it and puts focus back on the button.
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(blairMenu).toBeFocused();
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   const handDialog = page.getByRole("dialog", { name: "Make Blair Cho the owner?" });
   await expectFullyVisible(page, handDialog.getByRole("button", { name: "Make owner" }));
   await expect(handDialog).toContainText("You'll be a regular member.");
   await handDialog.getByRole("button", { name: "Make owner" }).click();
   await expect(page.getByText("Blair Cho owns Book club now.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Make .* the owner$/ })).toHaveCount(0);
+  // No longer the owner: Alex's menu on others' rows is gone, and theirs only offers leaving.
+  await expect(page.getByRole("button", { name: /^Options for (Blair|Casey)/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Options for you" }).click();
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Leave group"]);
+  await page.keyboard.press("Escape");
   await expectNoSideways(page);
 
   // Blair, now the owner, has to name a successor to leave.
@@ -30,8 +47,9 @@ test("hand the group over, leave as owner by naming a successor, and the last on
   await scrollDown(b);
   const bMembers = b.getByRole("button", { name: /^Members/ });
   if ((await bMembers.getAttribute("aria-expanded")) === "false") await bMembers.evaluate((el: HTMLElement) => el.click());
-  await expect(b.getByRole("button", { name: "Make Alex Rivera the owner" })).toBeVisible();
-  await b.getByRole("button", { name: "Leave this group" }).evaluate((el: HTMLElement) => el.click());
+  await expect(b.getByRole("button", { name: "Options for Alex Rivera" })).toBeVisible();
+  await b.getByRole("button", { name: "Options for you" }).click();
+  await b.getByRole("menuitem", { name: "Leave group" }).click();
   const leaveDialog = b.getByRole("dialog", { name: "Leave this group?" });
   await expectFullyVisible(b, leaveDialog.getByRole("button", { name: "Hand over and leave" }));
   await leaveDialog.getByRole("button", { name: "Hand over and leave" }).click();
@@ -47,7 +65,8 @@ test("hand the group over, leave as owner by naming a successor, and the last on
   await c.goto(`/groups/${group.id}`);
   const cMembers = c.getByRole("button", { name: /^Members/ });
   if ((await cMembers.getAttribute("aria-expanded")) === "false") await cMembers.click();
-  await c.getByRole("button", { name: "Leave this group" }).evaluate((el: HTMLElement) => el.click());
+  await c.getByRole("button", { name: "Options for you" }).click();
+  await c.getByRole("menuitem", { name: "Leave group" }).click();
   const lastDialog = c.getByRole("dialog", { name: "Leave this group?" });
   await expect(lastDialog).toContainText("You're the last one here, so leaving archives the group.");
   await lastDialog.getByRole("button", { name: "Leave and archive" }).click();

@@ -24,7 +24,9 @@ export async function person(browser: Browser, name: string): Promise<Person> {
   for (const host of ["https://venmo.com/**", "https://cash.app/**", "https://checkout.stripe.com/**"]) {
     await context.route(host, (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external app</title>" }));
   }
-  const email = `e2e-${run}-${n}@squared.test`;
+  // The worker's index too: two workers started in the same millisecond share
+  // `run`, and each counts `n` from zero, so the address alone could collide.
+  const email = `e2e-${run}-w${info.workerIndex}-${n}@squared.test`;
   const res = await context.request.post("/api/auth/register", { data: { email, name, password: "e2e-password-123" } });
   expect(res.status(), await res.text()).toBe(201);
   const { user } = await res.json();

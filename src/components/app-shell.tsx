@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { cx } from "./ui";
-import { LogOutIcon, SpinnerIcon, SquaredMark, UsersIcon } from "./icons";
-import { ThemeToggle } from "./theme-toggle";
+import { ChevronDownIcon, SpinnerIcon, SquaredMark, UsersIcon } from "./icons";
+import { ActionMenu } from "./action-menu";
+import { setTheme, THEME_OPTIONS, useTheme } from "./theme-toggle";
 import { api } from "@/lib/client";
 import type { Features } from "@/server/group-data";
 
@@ -27,6 +28,7 @@ export function AppShell({
 }) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const theme = useTheme();
 
   async function signOut() {
     setSigningOut(true);
@@ -68,50 +70,54 @@ export function AppShell({
               href="/"
               className="flex items-center gap-2.5 rounded-md transition-opacity duration-150 hover:opacity-85"
             >
-              <SquaredMark className="h-8 w-8" />
+              <SquaredMark variant="bare" className="h-7 w-7" />
               <span className="text-[16px] font-semibold tracking-tight">Squared</span>
             </Link>
 
             <div className="flex items-center gap-2 sm:gap-3">
               <FriendsLink waiting={user.waiting ?? 0} />
-              <ThemeToggle />
-              <Link
-                href="/account"
-                aria-label="Your account and payment details"
-                className="flex items-center gap-2.5 rounded-lg transition-opacity duration-150 hover:opacity-85"
-              >
-                <span
-                  title={`${user.name} (${user.email})`}
-                  aria-hidden="true"
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-[12px] font-semibold ring-1 ring-white/20"
-                >
-                  {initials}
-                </span>
-                <span className="hidden leading-tight sm:block">
-                  <span className="block text-[13px] font-medium">{user.name}</span>
-                  <span className="block text-[12px] text-[var(--on-masthead-muted)]">
-                    {user.email}
-                  </span>
-                </span>
-              </Link>
-
-              <button
-                onClick={signOut}
-                disabled={signingOut}
-                aria-label="Sign out"
-                className={cx(
-                  "inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] font-medium",
-                  "text-[var(--on-masthead-muted)] ring-1 ring-white/15 transition-colors duration-150",
-                  "hover:bg-white/10 hover:text-[var(--on-masthead)] disabled:opacity-50"
-                )}
-              >
-                {signingOut ? (
-                  <SpinnerIcon className="h-4 w-4" />
-                ) : (
-                  <LogOutIcon className="h-4 w-4" />
-                )}
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
+              <ActionMenu
+                label="Your profile and settings"
+                triggerClassName="flex cursor-pointer items-center gap-2.5 rounded-lg transition-opacity duration-150 hover:opacity-85"
+                trigger={
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-[12px] font-semibold ring-1 ring-white/20"
+                    >
+                      {initials}
+                    </span>
+                    <span className="hidden text-left leading-tight sm:block">
+                      <span className="block text-[13px] font-medium">{user.name}</span>
+                      <span className="block text-[12px] text-[var(--on-masthead-muted)]">{user.email}</span>
+                    </span>
+                    {signingOut ? (
+                      <SpinnerIcon className="h-4 w-4 text-[var(--on-masthead-muted)]" />
+                    ) : (
+                      <ChevronDownIcon className="h-4 w-4 text-[var(--on-masthead-muted)]" />
+                    )}
+                  </>
+                }
+                header={
+                  <>
+                    <p className="truncate text-[14px] font-medium">{user.name}</p>
+                    <p className="truncate text-[12px] text-[var(--text-muted)]">{user.email}</p>
+                  </>
+                }
+                entries={[
+                  { kind: "link", label: "Account and payment details", href: "/account" },
+                  { kind: "separator" },
+                  { kind: "heading", label: "Theme" },
+                  ...THEME_OPTIONS.map(({ value, label }) => ({
+                    kind: "radio" as const,
+                    label,
+                    checked: theme === value,
+                    onSelect: () => setTheme(value),
+                  })),
+                  { kind: "separator" },
+                  { label: "Sign out", onSelect: () => void signOut() },
+                ]}
+              />
             </div>
           </div>
           <div className="h-px w-full bg-white/10" />

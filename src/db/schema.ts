@@ -55,6 +55,8 @@ export type SettlementStatus = (typeof SETTLEMENT_STATUSES)[number];
 //    break the old code while a deploy rolls out.
 //  - "payment_app": handed off to Venmo, Cash App or Zelle. The payer says
 //    it's sent; it only counts as paid once the payee confirms.
+// Not in this list, because no payer starts one: "received", recorded by the
+// person paid that it reached them some other way (settlements/received).
 export const SETTLEMENT_METHODS = ["stripe", "cash", "payment_app"] as const;
 export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number];
 
@@ -378,6 +380,9 @@ export const settlements = pgTable(
       .notNull()
       .references(() => users.id),
     amountCents: integer("amount_cents").notNull(),
+    // "received": recorded by the person who was paid (to_user), that the
+    // money reached them some other way. Counts at once: they're the one
+    // who'd know, and it can only lower what they're owed.
     method: text("method").notNull().default("stripe"),
     // The Checkout session is created with the settlement and is the
     // correlation key for webhooks; the payment intent and transfer ids only
@@ -420,7 +425,7 @@ export const settlements = pgTable(
     ),
     check(
       "settlements_method_check",
-      sql`${t.method} IN ('stripe', 'cash', 'payment_app')`
+      sql`${t.method} IN ('stripe', 'cash', 'payment_app', 'received')`
     ),
     check(
       "settlements_payment_app_check",

@@ -693,3 +693,15 @@ On the unfixed build the test fails (Send at 1466px); on the fixed build it pass
 **Fix.** The check now measures against the device's own width (`page.viewportSize().width`). The header drops the small person icon beside the avatar on phones (the avatar link already goes to the account page, with the same label), which brings it to exactly 375px. The full suite was then rerun under the stricter check: no other page scrolls sideways.
 
 **Lesson.** A check that compares a value with something derived from the same layout can be blind to the very thing it checks. Measure against a fixed reference, and confirm the check fails on the known bug (here, the old check passed on the 388px page).
+
+---
+
+## 53. Two test workers signed up the same person
+
+**Symptom.** With the browser suite running on two workers, one invitations test failed at sign-up: "An account with that email already exists" (409). It passed alone and on one worker.
+
+**Diagnosis.** The `person()` helper built each address from the run's start time in base 36 plus a counter. Each worker loads the helper separately, so each has its own counter starting at one. Two workers that started in the same millisecond had the same start time, and the first person each made got the same address.
+
+**Fix.** The address includes the worker's index: `e2e-<run>-w<worker>-<n>@squared.test`. Two workers can no longer produce the same address, however they're timed.
+
+**Lesson.** Running in parallel exposes anything that was only unique within one process. Make test data unique across workers on purpose: a timestamp alone isn't enough.

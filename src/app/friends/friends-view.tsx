@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionMenu } from "@/components/action-menu";
 import { AppShell } from "@/components/app-shell";
 import { PlusIcon, UsersIcon } from "@/components/icons";
 import { NavArrow } from "@/components/nav-arrow";
@@ -99,7 +100,6 @@ export function FriendsView({
   const router = useRouter();
   const [data, setData] = useState(initial);
   const [tab, setTab] = useState<Tab>(initialTab);
-  const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Friend | null>(null);
   const [blocking, setBlocking] = useState<{ id: string; name: string } | null>(null);
@@ -243,48 +243,24 @@ export function FriendsView({
                           <p className="truncate text-[13px] text-[var(--text-muted)]">{f.email}</p>
                           <p className="text-[12px] text-[var(--text-faint)]">{togetherLine(f.groupsTogether)}</p>
                         </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-11 shrink-0 sm:h-9"
-                          aria-expanded={open === f.id}
-                          aria-controls={`actions-${f.id}`}
-                          aria-label={`Options for ${f.name}`}
-                          onClick={() => setOpen(open === f.id ? null : f.id)}
-                        >
-                          Options
-                        </Button>
+                        <ActionMenu
+                          label={`Options for ${f.name}`}
+                          entries={[
+                            { kind: "link", label: `Start a group with ${f.name.split(/\s+/)[0]}`, href: `/?with=${f.id}` },
+                            {
+                              label: f.hidden ? "Show in suggestions" : "Hide from suggestions",
+                              onSelect: () =>
+                                void act(
+                                  () => api(`/api/friends/${f.id}`, { method: "PATCH", body: { hiddenFromSuggestions: !f.hidden } }),
+                                  f.hidden ? `${f.name} shows in suggestions again.` : `${f.name} won't be suggested. They're still your friend.`
+                                ),
+                            },
+                            { kind: "separator" },
+                            { label: "Remove friend", danger: true, onSelect: () => setRemoving(f) },
+                            { label: "Block", danger: true, onSelect: () => setBlocking(f) },
+                          ]}
+                        />
                       </div>
-                      {open === f.id && (
-                        <div id={`actions-${f.id}`} className="mt-3 flex flex-wrap gap-2 sm:pl-11">
-                          <Link
-                            href={`/?with=${f.id}`}
-                            className="inline-flex h-11 items-center rounded-lg bg-[var(--brand)] px-3 text-[13px] font-medium text-[var(--on-brand)] sm:h-9"
-                          >
-                            Start a group with {f.name.split(/\s+/)[0]}
-                          </Link>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            className="h-11 sm:h-9"
-                            disabled={busy}
-                            onClick={() =>
-                              act(
-                                () => api(`/api/friends/${f.id}`, { method: "PATCH", body: { hiddenFromSuggestions: !f.hidden } }),
-                                f.hidden ? `${f.name} shows in suggestions again.` : `${f.name} won't be suggested. They're still your friend.`
-                              )
-                            }
-                          >
-                            {f.hidden ? "Show in suggestions" : "Hide from suggestions"}
-                          </Button>
-                          <Button variant="secondary" size="sm" className="h-11 sm:h-9" onClick={() => setRemoving(f)}>
-                            Remove friend
-                          </Button>
-                          <Button variant="secondary" size="sm" className="h-11 text-[var(--negative)] sm:h-9" onClick={() => setBlocking(f)}>
-                            Block
-                          </Button>
-                        </div>
-                      )}
                     </li>
                   ))}
                 </ul>
@@ -450,7 +426,6 @@ export function FriendsView({
         onConfirm={() => {
           if (!removing) return;
           undoable.schedule(`friend:${removing.id}`, `Removed ${removing.name}.`, "DELETE", `/api/friends/${removing.id}`);
-          setOpen(null);
           setRemoving(null);
         }}
       />
@@ -468,10 +443,7 @@ export function FriendsView({
         onConfirm={async () => {
           if (!blocking) return;
           const ok = await act(() => api("/api/blocks", { method: "POST", body: { userId: blocking.id } }), `Blocked ${blocking.name}.`);
-          if (ok) {
-            setOpen(null);
-            setBlocking(null);
-          }
+          if (ok) setBlocking(null);
         }}
       />
     </AppShell>
