@@ -65,6 +65,11 @@ The code is 24 random bytes. Lookups use its SHA-256. So that any member can sho
 
 **The trade-off of joining without a tap.** Joining is a POST made by the join page after it loads, never a side effect of fetching the URL, and the app can't be framed. But a page anywhere can still navigate a signed-in person to a link it holds, and they'll join that group. The person who could do that is someone with the group's own link, the group is named on arrival, and leaving costs nothing at a zero balance; that was judged acceptable for the speed of one tap in a group chat. If it ever isn't, a "Join" button on the same page closes it.
 
+### Link previews say what a link is, and fetching one does nothing
+When a Squared link is pasted into iMessage, Slack or WhatsApp, the app fetches the page and shows its Open Graph title, description and image. An invite link previews as "Alex R. invited you to Cabo 2027", with a card naming the group and the inviter's first name and initial. That's exactly what the join page shows anyone holding the link, so the preview reveals nothing new, and a dead link (expired, reset, used up, or for a closed group) previews as a plain "Squared invite" without saying why. Fetching the page or its image joins nobody and uses up nothing: joining is a POST the page's own script makes, and preview fetchers don't run it. Invite pages are marked `noindex`. Every other page shares one card for the app itself.
+
+Cards are drawn on the server in the app's typeface, IBM Plex Sans (OFL), kept in `src/app/fonts` as TTF alongside the woff2 the pages use, because the image renderer can't read woff2. Emoji are left out of the image since the typeface has none. Group names past 44 characters are shortened with an ellipsis to fit. Chat apps cache a preview per URL, so a link already pasted before this change keeps its old preview there.
+
 ### Adding people sends invites, and no answer reveals who has an account
 Adding someone to a group is an invite they accept; nobody is put in a group without saying yes (a link is the other way in, and opening it is the yes). The add-people sheet lists only the signed-in person's own friends, built from their own groups, so it can't be used to look anyone up. Ids sent to the invite endpoint that aren't the sender's accepted friends are ignored.
 

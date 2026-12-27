@@ -2,7 +2,7 @@
 
 Squared splits group expenses like Splitwise and gets the debts actually settled. Members log shared expenses with equal, exact-amount, or percentage splits; the app nets everyone's position within a group and reduces the debts to the fewest transfers that clear them. Then each group settles up the way its creator chose: through **Venmo, Cash App or Zelle**, where Squared opens the app with the payment filled in and the person paid confirms it arrived; on **trust**, where the payer marks it paid; or, on the dev deployment only, by **ACH bank transfer through Stripe Connect** in test mode, confirmed by webhooks. Squared never moves real money itself: moving money between friends is money transmission, so real payments go through apps licensed to do it ([decision](docs/DECISIONS.md#real-settlements-hand-off-to-licensed-apps-stripe-stays-in-test-mode-on-dev)).
 
-Getting people in is quick: drop the group's link in a group chat and anyone who opens it is in, or invite friends from past groups in one tap. Invites show up in the app rather than by email, and nothing anyone sends reveals who has an account ([decision](docs/DECISIONS.md#adding-people-sends-invites-and-no-answer-reveals-who-has-an-account)). A Friends page lists the people you've split with, takes friend requests by email, and lets you hide, remove or silently block someone ([decision](docs/DECISIONS.md#friends-requests-by-email-silent-declines-and-blocks-and-a-list-only-you-see)). A group's owner can hand it to another member, and is asked to before leaving ([decision](docs/DECISIONS.md#a-group-always-has-an-owner-and-ownership-can-move)).
+Getting people in is quick: drop the group's link in a group chat (it previews as an invite to that group) and anyone who opens it is in, or invite friends from past groups in one tap. Invites show up in the app rather than by email, and nothing anyone sends reveals who has an account ([decision](docs/DECISIONS.md#adding-people-sends-invites-and-no-answer-reveals-who-has-an-account)). A Friends page lists the people you've split with, takes friend requests by email, and lets you hide, remove or silently block someone ([decision](docs/DECISIONS.md#friends-requests-by-email-silent-declines-and-blocks-and-a-list-only-you-see)). A group's owner can hand it to another member, and is asked to before leaving ([decision](docs/DECISIONS.md#a-group-always-has-an-owner-and-ownership-can-move)).
 
 **[Live demo →](https://squared.sameerchohan.com)**  ·  sign in as `priya@squared.demo` / `demo1234`
 
@@ -151,7 +151,7 @@ npm test                    # 578 Vitest cases, no database needed
 TEST_DATABASE_URL=postgresql://squared:squared@localhost:5432/squared PGSSLMODE=disable \
   npm run test:db           # 329 cases against real Postgres (wipes that database)
 npx playwright install chromium && npm run build
-npm run test:e2e            # 30 browser tests × phone/desktop × light/dark, against DATABASE_URL
+npm run test:e2e            # 31 browser tests × phone/desktop × light/dark, against DATABASE_URL
 npm run db:generate         # regenerate migrations after editing src/db/schema.ts
 docker build -t squared .   # production image (311 MB, non-root)
 ```

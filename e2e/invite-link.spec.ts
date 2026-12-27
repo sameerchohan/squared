@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectFullyVisible, expectNoSideways, groupWithDebt, person, scrollDown } from "./helpers";
+import { api, expectFullyVisible, expectNoSideways, groupWithDebt, person, scrollDown } from "./helpers";
 
 async function clickInPlace(page: Page, name: string | RegExp) {
   await page.getByRole("button", { name }).first().evaluate((el: HTMLElement) => el.click());
@@ -32,7 +32,8 @@ test("share the link; a new person signs up from it and lands in the group", asy
   const stranger = await browser.newContext({ ...info.project.use, baseURL: info.project.use.baseURL ?? "http://localhost:3100" });
   const s = await stranger.newPage();
   await s.goto(new URL(url).pathname);
-  await expect(s.getByText("Alex R. invited you to")).toBeVisible();
+  // Scoped to the page: the same words are also in its <title> now, for link previews.
+  await expect(s.getByRole("main").getByText("Alex R. invited you to")).toBeVisible();
   await expect(s.getByRole("heading", { name: "Cabo 2027" })).toBeVisible();
   await expect(s.getByText("Blair")).toHaveCount(0);
   await s.getByRole("link", { name: "Create an account to join" }).click();
@@ -81,4 +82,35 @@ test("the creator resets the link and the old one stops working", async ({ brows
 
   await eli.page.goto(new URL(old).pathname);
   await expect(eli.page.getByRole("heading", { name: "This link doesn't work" })).toBeVisible();
+});
+
+test("a chat app's link preview says it's an invite, and fetching it joins nobody", async ({ browser, request }) => {
+  const alex = await person(browser, "Alex Rivera");
+  const blair = await person(browser, "Blair");
+  const { group } = await api(alex, "/api/groups", { name: "Cabo 2027" });
+  const { url } = await api(alex, `/api/groups/${group.id}/invite-link`, {});
+  const path = new URL(url).pathname;
+
+  // What iMessage does: fetch the page and its image, signed out, no JavaScript.
+  const html = await (await request.get(path, { headers: { "user-agent": "facebookexternalhit/1.1" } })).text();
+  expect(html).toContain('<meta property="og:title" content="Alex R. invited you to Cabo 2027"/>');
+  expect(html).toContain('name="robots" content="noindex, nofollow"');
+  const image = html.match(/property="og:image" content="([^"]+)"/)![1];
+  const png = await request.get(new URL(image).pathname + new URL(image).search);
+  expect(png.status()).toBe(200);
+  expect(png.headers()["content-type"]).toBe("image/png");
+
+  // So does a signed-in person's phone fetching the preview: still nobody joins.
+  const fetched = await blair.context.request.get(path);
+  expect(fetched.ok()).toBe(true);
+  const overview = await api(alex, `/api/groups/${group.id}/overview`);
+  expect(overview.members.map((m: { id: string }) => m.id)).not.toContain(blair.id);
+  const link = await api(alex, `/api/groups/${group.id}/invite-link`, {});
+  expect(link.url).toBe(url);
+  expect(link.useCount).toBe(0);
+
+  // A dead link previews as one, without saying why.
+  const dead = await (await request.get("/join/not-a-real-code")).text();
+  expect(dead).toContain('<meta property="og:title" content="Squared invite"/>');
+  expect(dead).not.toContain("Cabo");
 });

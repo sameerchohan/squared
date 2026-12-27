@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { SquaredMark } from "@/components/icons";
 import { getSessionUserId } from "@/server/auth";
@@ -10,6 +11,33 @@ import { JoinNow } from "./join-now";
  * on to it. Signed out, it shows what the link is for and asks the person to
  * sign in or create an account, then brings them straight back here.
  */
+/**
+ * What a messaging app shows when the link is pasted: who invited you to
+ * which group. It's what the page itself shows anyone holding the link, and
+ * fetching it joins nobody, since joining is a POST the page's own script
+ * makes. A link that no longer works says so without saying why.
+ */
+export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
+  const { code } = await params;
+  const preview = await previewLink(code);
+  const robots = { index: false, follow: false };
+  if (!preview) {
+    const title = "Squared invite";
+    const description = "This invite link has expired or been reset. Ask someone in the group for a new one.";
+    return { title, description, robots, openGraph: { title, description, siteName: "Squared", type: "website" } };
+  }
+  const group = `${preview.emoji ? `${preview.emoji} ` : ""}${preview.groupName}`;
+  const title = preview.inviter ? `${preview.inviter} invited you to ${group}` : `You're invited to ${group}`;
+  const description = "Tap to join on Squared: split the costs, see who owes whom, and settle up.";
+  return {
+    title,
+    description,
+    robots,
+    openGraph: { title, description, siteName: "Squared", type: "website" },
+    twitter: { card: "summary_large_image", title, description },
+  };
+}
+
 export default async function JoinPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
   const preview = await previewLink(code);
